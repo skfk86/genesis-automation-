@@ -12,13 +12,33 @@ android {
         applicationId = "com.genesis.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 3
-        versionName = "0.3.0-hidden-display"
+        versionCode = 4
+        versionName = "0.4.0-calm"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // One stable signature for every build, so a new version installs over the old one
+    // (keeping the accessibility permission) instead of needing an uninstall. The key comes
+    // from CI secrets; without them the build falls back to the machine's debug key.
+    val keystorePath = System.getenv("GENESIS_KEYSTORE_FILE")
+    val stableSigning = keystorePath != null && file(keystorePath).exists()
+    signingConfigs {
+        if (stableSigning) {
+            create("genesis") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("GENESIS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("GENESIS_KEY_ALIAS")
+                keyPassword = System.getenv("GENESIS_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (stableSigning) signingConfig = signingConfigs.getByName("genesis")
+        }
         release {
+            if (stableSigning) signingConfig = signingConfigs.getByName("genesis")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -32,7 +52,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        aidl = true
     }
 
     packaging {
@@ -66,8 +85,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.anthropic.java)
-    implementation(libs.shizuku.api)
-    implementation(libs.shizuku.provider)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)

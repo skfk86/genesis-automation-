@@ -23,6 +23,11 @@ data class Selector(
     val region: Region = Region.ANY,
     /** When nothing else matches, accept the only element with a matching role. */
     val allowRoleOnly: Boolean = false,
+    /**
+     * The winning rule must match exactly one element; with two or more it is a miss and no weaker
+     * rule is tried. Used where picking the wrong one is harmful, such as choosing a contact.
+     */
+    val requireUnique: Boolean = false,
 ) {
     init {
         require(
@@ -75,6 +80,7 @@ object Locator {
         for ((strategy, rule) in rules) {
             val pool = if (strategy == MatchStrategy.RESOURCE_ID) base else roleFiltered
             val matches = pool.filter(rule)
+            if (matches.size > 1 && selector.requireUnique) return null
             if (matches.isNotEmpty()) return LocateResult(pick(matches, selector), strategy, matches.size)
         }
         if (selector.allowRoleOnly && selector.roles.isNotEmpty()) {
