@@ -123,12 +123,12 @@ internal class Overlays(private val context: Context) {
     }
 
     /** While one of our own gestures plays, the curtain must let it through to WhatsApp. */
-    fun setCurtainPassThrough(passThrough: Boolean) {
-        val v = curtain ?: return
-        val lp = curtainParams ?: return
+    fun setCurtainPassThrough(passThrough: Boolean): Boolean {
+        val v = curtain ?: return false
+        val lp = curtainParams ?: return false
         lp.flags = if (passThrough) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        runCatching { wm.updateViewLayout(v, lp) }
+        return runCatching { wm.updateViewLayout(v, lp) }.isSuccess
     }
 
     fun hideCurtain() {

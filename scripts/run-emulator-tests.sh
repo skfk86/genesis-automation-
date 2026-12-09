@@ -17,4 +17,6 @@ if [[ -n "${TEST_FILTER:-}" ]]; then
 fi
 ./gradlew :app:connectedDebugAndroidTest -Pgenesis.requireAndroid=true "${args[@]}" || status=$?
 adb logcat -d -s GenesisE2E:I TestRunner:I AndroidRuntime:E > "${LOG_NAME:-e2e-logcat.txt}" || true
+# Print the run reports (results, steps, timings; never message text) into the job log.
+grep -E "GenesisE2E" "${LOG_NAME:-e2e-logcat.txt}" | sed 's/^.*GenesisE2E: //' | cut -c1-3000 || true
 exit $status

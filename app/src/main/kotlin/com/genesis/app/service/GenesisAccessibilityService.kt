@@ -187,7 +187,9 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
 
     private suspend fun gesture(path: Path, durationMs: Long): Boolean {
         // The curtain absorbs touches; let our own gesture through to the app underneath.
-        withContext(Dispatchers.Main) { overlays.setCurtainPassThrough(true) }
+        // The window manager applies the change asynchronously: give it a moment before the gesture.
+        val changed = withContext(Dispatchers.Main) { overlays.setCurtainPassThrough(true) }
+        if (changed) delay(PASS_THROUGH_SETTLE_MS)
         val ok = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, durationMs)).build()
@@ -204,6 +206,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     }
 
     companion object {
+        private const val PASS_THROUGH_SETTLE_MS = 150L
 
         @Volatile var instance: GenesisAccessibilityService? = null
             private set
