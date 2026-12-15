@@ -1,0 +1,106 @@
+package com.genesis.automation.ui
+
+/**
+ * WhatsApp tasks built from the generic steps. Every task opens WhatsApp fresh on its chat list,
+ * finds the conversation through WhatsApp's own search and checks the open conversation is the
+ * right one before anything is typed. A wrong or ambiguous contact stops the task; it never
+ * guesses.
+ *
+ * Step labels are shown to the user while the task runs, so they are written in Arabic.
+ */
+object WhatsAppRecipes {
+
+    const val PACKAGE = "com.whatsapp"
+    const val BUSINESS_PACKAGE = "com.whatsapp.w4b"
+
+    /** Labels the app maps to friendly failure messages. */
+    const val STEP_OPEN = "أفتح واتساب"
+    const val STEP_SEARCH = "أفتح البحث"
+    const val STEP_TYPE_NAME = "أبحث عن جهة الاتصال"
+    const val STEP_PICK = "أختار المحادثة"
+    const val STEP_VERIFY = "أتأكد أنها المحادثة الصحيحة"
+    const val STEP_TYPE_MESSAGE = "أكتب الرسالة"
+    const val STEP_SEND = "أرسل بعد موافقتك"
+
+    private fun id(pkg: String, name: String) = "$pkg:id/$name"
+
+    fun searchButton(pkg: String = PACKAGE) = Selector(
+        resourceIds = listOf("menuitem_search", "my_search_bar", "search_bar", "search_bar_inner_layout").map { id(pkg, it) },
+        // Exact labels only: a looser match could hit a chat row and open a real conversation.
+        descriptions = listOf("Search", "بحث", "ابحث"),
+        region = Region.TOP,
+    )
+
+    fun searchField(pkg: String = PACKAGE) = Selector(
+        resourceIds = listOf("search_input", "search_src_text").map { id(pkg, it) },
+        roles = setOf(Role.TEXT_FIELD), editable = true, region = Region.TOP, allowRoleOnly = true,
+    )
+
+    /** The search result whose name is exactly [name] (or uniquely contains it). Two matches = stop. */
+    fun resultFor(name: String) = Selector(
+        texts = listOf(name), textContains = listOf(name),
+        editable = false, region = Region.TOP, requireUnique = true,
+    )
+
+    /** The open conversation shows [name] in its title bar. */
+    fun conversationTitle(name: String) = Selector(
+        texts = listOf(name), textContains = listOf(name), editable = false, region = Region.TOP,
+    )
+
+    fun profile(pkg: String): ChatProfile =
+        if (pkg == PACKAGE) ChatProfile.WHATSAPP
+        else ChatProfile.WHATSAPP.copy(
+            name = "whatsapp-business", packageName = pkg,
+            input = ChatProfile.WHATSAPP.input.copy(resourceIds = listOf(id(pkg, "entry"))),
+            send = ChatProfile.WHATSAPP.send.copy(resourceIds = listOf(id(pkg, "send"))),
+            messageTextIds = listOf(id(pkg, "message_text")),
+        )
+
+    /** Steps that leave the conversation with [contact] open and verified. */
+    fun openChatSteps(contact: String, pkg: String = PACKAGE): List<Step> {
+        require(contact.isNotBlank()) { "contact must not be blank" }
+        val p = profile(pkg)
+        return listOf(
+            Step.Launch(pkg, STEP_OPEN, fresh = true),
+            Step.Tap(searchButton(pkg), STEP_SEARCH),
+            Step.TypeText(searchField(pkg), contact.trim(), STEP_TYPE_NAME),
+            Step.Tap(resultFor(contact.trim()), STEP_PICK),
+            Step.WaitFor(
+                Verification.All(listOf(
+                    Verification.InApp(pkg),
+                    Verification.ElementPresent(p.input),
+                    Verification.ElementPresent(conversationTitle(contact.trim())),
+                )),
+                STEP_VERIFY,
+            ),
+        )
+    }
+
+    fun openChat(taskId: String, contact: String, pkg: String = PACKAGE): UiTask =
+        UiTask(taskId, "whatsapp: open chat", setOf(pkg), openChatSteps(contact, pkg))
+
+    /** Opens the conversation with [contact], types [message] and sends it once after approval. */
+    fun sendMessage(taskId: String, contact: String, message: String, effectKey: String, pkg: String = PACKAGE): UiTask {
+        require(message.isNotBlank()) { "message must not be blank" }
+        val p = profile(pkg)
+        val reader = ChatScreenReader(p)
+        return UiTask(
+            id = taskId,
+            name = "whatsapp: send message",
+            allowedPackages = setOf(pkg),
+            steps = openChatSteps(contact, pkg) + listOf(
+                Step.TypeText(p.input, message, STEP_TYPE_MESSAGE),
+                Step.Effect(
+                    key = effectKey,
+                    action = p.send,
+                    app = "واتساب",
+                    title = "إرسال رسالة إلى ${contact.trim()}",
+                    content = message,
+                    proof = OutgoingTextProof(reader, message),
+                    notDeliveredEvidence = Verification.FieldContains(p.input, message),
+                    label = STEP_SEND,
+                ),
+            ),
+        )
+    }
+}

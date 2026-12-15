@@ -18,9 +18,11 @@ object HeuristicReplanner : Replanner {
             out += selector.copy(resourceIds = emptyList())
         }
         if (words.isNotEmpty()) {
-            out += Selector(textContains = words, roles = selector.roles, editable = selector.editable, region = selector.region)
+            out += Selector(textContains = words, roles = selector.roles, editable = selector.editable, region = selector.region,
+                requireUnique = selector.requireUnique)
         }
-        if (selector.roles.isNotEmpty() && !selector.allowRoleOnly && selector.editable == true) {
+        // Never fall back to "any element with this role" when the choice must be unambiguous.
+        if (selector.roles.isNotEmpty() && !selector.allowRoleOnly && selector.editable == true && !selector.requireUnique) {
             out += Selector(roles = selector.roles, editable = true, region = selector.region, allowRoleOnly = true)
         }
         return out
@@ -49,6 +51,8 @@ class UiRunner(
     private val locateTimeoutMillis: Long = 4_000,
     private val pollMillis: Long = 250,
     private val settleTimeoutMillis: Long = 1_500,
+    /** Told before each step starts, so a UI can show live progress. Must return quickly. */
+    private val progress: (StepProgress) -> Unit = {},
 ) {
     private lateinit var safety: SafetyPolicy
     private val logs = mutableListOf<StepLog>()
@@ -63,6 +67,7 @@ class UiRunner(
             val t0 = clock.nowMillis()
             try {
                 checkStop()
+                runCatching { progress(StepProgress(i, task.steps.size, step.label)) }
                 execute(i, step, t0)
             } catch (e: StopTask) {
                 logs += StepLog(i, step.kind(), step.label, e.outcome, e.message.orEmpty(), clock.nowMillis() - t0)
@@ -78,7 +83,7 @@ class UiRunner(
     private suspend fun execute(i: Int, step: Step, t0: Long) {
         when (step) {
             is Step.Launch -> {
-                act(UiOp.LaunchApp(step.packageName), null)
+                act(UiOp.LaunchApp(step.packageName, step.fresh), null)
                 val ok = pollUntil(8_000) { Verification.InApp(step.packageName).check(it) }
                 if (!ok) fail("app ${step.packageName} did not come to the front")
                 ok(i, step, t0, "in ${step.packageName}")
@@ -270,6 +275,9 @@ class UiRunner(
         logs += StepLog(i, step.kind(), step.label, StepOutcome.OK, detail, clock.nowMillis() - t0)
     }
 }
+
+/** Live progress of a running task: step [index] (0-based) of [total] is starting. */
+data class StepProgress(val index: Int, val total: Int, val label: String)
 
 private fun Step.kind(): String = this::class.simpleName ?: "Step"
 

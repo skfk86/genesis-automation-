@@ -11,7 +11,7 @@ sealed interface UiOp {
     data class SetText(val target: UiElement, val text: String) : UiOp
     data class Scroll(val container: UiElement?, val direction: ScrollDirection) : UiOp
     data object Back : UiOp
-    data class LaunchApp(val packageName: String) : UiOp
+    data class LaunchApp(val packageName: String, val fresh: Boolean = false) : UiOp
 
     /** Short description for logs. Never includes typed text, which may be private. */
     val summary: String
@@ -28,7 +28,7 @@ sealed interface UiOp {
 data class OpResult(val accepted: Boolean, val detail: String = "")
 
 /**
- * A way to read and drive the screen: AccessibilityService (primary), Shizuku (optional),
+ * A way to read and drive the screen: AccessibilityService,
  * or a fake in tests. Implementations live outside this pure-Kotlin module.
  */
 interface UiBackend {

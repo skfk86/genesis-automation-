@@ -12,7 +12,8 @@ interface EffectProof {
 sealed interface Step {
     val label: String
 
-    data class Launch(val packageName: String, override val label: String = "open $packageName") : Step
+    /** Brings the app to the front. [fresh] restarts it on its home screen instead of resuming the last screen. */
+    data class Launch(val packageName: String, override val label: String = "open $packageName", val fresh: Boolean = false) : Step
 
     data class Tap(val target: Selector, override val label: String) : Step
 
