@@ -63,7 +63,8 @@ class GroqModel(private val apiKey: String, private val model: String = DEFAULT_
             // Reasoning tokens count against this limit on gpt-oss, so leave room.
             put("max_completion_tokens", maxTokens * 2)
             put("temperature", 0.2)
-            put("reasoning_effort", "low")
+            put("reasoning_effort", "low") // gpt-oss: low, medium (default) or high
+            put("include_reasoning", false) // only the answer comes back: smaller and faster
             if (json) putJsonObject("response_format") { put("type", "json_object") }
         }.toString()
 
