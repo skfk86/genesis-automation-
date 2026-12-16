@@ -42,6 +42,19 @@ object WhatsAppRecipes {
         editable = false, region = Region.TOP, requireUnique = true,
     )
 
+    /**
+     * The distinct names on the search results screen that contain [name] (for "which one?").
+     * Short, non-editable texts only, so message previews and the search field are left out.
+     */
+    fun candidateNames(screen: ScreenSnapshot, name: String, max: Int = 5): List<String> =
+        screen.elements.asSequence()
+            .filter { !it.editable }
+            .mapNotNull { it.text?.trim() }
+            .filter { it.contains(name) && it.length <= 40 && '\n' !in it }
+            .distinct()
+            .take(max)
+            .toList()
+
     /** The open conversation shows [name] in its title bar. */
     fun conversationTitle(name: String) = Selector(
         texts = listOf(name), textContains = listOf(name), editable = false, region = Region.TOP,

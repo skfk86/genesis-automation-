@@ -43,6 +43,9 @@ internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
     fun setupDone(c: Context) = p(c).getBoolean("setup_done", false)
     fun markSetupDone(c: Context) = p(c).edit().putBoolean("setup_done", true).apply()
+    /** Send without the approval card (only for clear offline commands). Off by default. */
+    fun autoApprove(c: Context) = p(c).getBoolean("auto_approve", false)
+    fun setAutoApprove(c: Context, on: Boolean) = p(c).edit().putBoolean("auto_approve", on).apply()
 }
 
 @Composable

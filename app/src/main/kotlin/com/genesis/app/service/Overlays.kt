@@ -241,7 +241,7 @@ internal class Overlays(private val context: Context) {
     private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
 
     private companion object {
-        val CURTAIN = Color.parseColor("#F70E0D0C")
+        val CURTAIN = Color.parseColor("#FF0E0D0C") // fully opaque: nothing of the app shows through
         val SURFACE = Color.parseColor("#FF1B1A18")
         val SURFACE_2 = Color.parseColor("#FF262421")
         val TEXT = Color.parseColor("#FFF4F1EC")

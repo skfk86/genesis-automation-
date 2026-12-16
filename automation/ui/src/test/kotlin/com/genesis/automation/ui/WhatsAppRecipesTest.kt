@@ -72,4 +72,15 @@ class WhatsAppRecipesTest {
         assertEquals(RunResult.SUCCESS, r.result, r.summary)
         assertEquals("علي", h.app.sent.single().first)
     }
+
+    @Test
+    fun candidateNamesListsTheMatchingContactsOnly() {
+        var ref = 0
+        fun el(text: String, editable: Boolean = false) = UiElement(ref++, if (editable) Role.TEXT_FIELD else Role.TEXT, text = text, bounds = Bounds(0, ref * 100, 500, ref * 100 + 80), editable = editable)
+        val screen = ScreenSnapshot("com.whatsapp", listOf(
+            el("أحمد", editable = true), el("أحمد علي"), el("أحمد سالم"), el("أحمد علي"), el("سارة"),
+            el("قال لي أحمد إنه سيأتي غداً بعد الظهر إن شاء الله ومعه الأوراق"),
+        ), 1080, 2400, 0)
+        assertEquals(listOf("أحمد علي", "أحمد سالم"), WhatsAppRecipes.candidateNames(screen, "أحمد"))
+    }
 }

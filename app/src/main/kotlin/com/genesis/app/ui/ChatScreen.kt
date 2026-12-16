@@ -99,7 +99,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 items(agent.items, key = { it.id }) { item ->
-                    if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup)
+                    if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) })
                 }
             }
         }
@@ -174,7 +174,7 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
-private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit) {
+private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit) {
     var showSteps by remember { mutableStateOf(false) }
     val working = item.status == Status.WORKING || item.status == Status.THINKING
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -210,6 +210,12 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit) {
                         }
                     }
                 }
+            }
+            item.choices.forEach { (label, command) ->
+                Box(
+                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Surface2).clickable { onChoice(command) }
+                        .padding(horizontal = 18.dp, vertical = 11.dp),
+                ) { Text(label, color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
             }
             if (item.offerSetup) {
                 Box(

@@ -5,7 +5,11 @@ import kotlinx.serialization.Serializable
 /** What the user asked for, in a form the engine can run. */
 @Serializable
 sealed interface AgentCommand {
-    @Serializable data class SendMessage(val contact: String, val message: String) : AgentCommand
+    /**
+     * [guessed]: the command had no separator between the name and the message, so the name was
+     * taken as its first word. Such a send is always shown for approval, whatever the setting.
+     */
+    @Serializable data class SendMessage(val contact: String, val message: String, val guessed: Boolean = false) : AgentCommand
     @Serializable data class ReadChat(val contact: String) : AgentCommand
     @Serializable data object OpenWhatsApp : AgentCommand
     @Serializable data object Unknown : AgentCommand
@@ -24,7 +28,7 @@ sealed interface AgentCommand {
  */
 object CommandParser {
 
-    private const val SEND_AR = "(?:أرسل|ارسل|إرسل|ابعث|إبعث|ابعت|راسل|اكتب|قل|قول|بلغ|بلّغ|خبر|أخبر|اخبر)"
+    private const val SEND_AR = "(?:أرسل|ارسل|إرسل|رسل|ابعث|إبعث|ابعت|إبعت|بعت|راسل|اكتب|قل|قول|بلغ|بلّغ|خبر|أخبر|اخبر|خبّر)"
     private const val TO_AR = "(?:إلى|الى|الي|إلي|لـ|ل)"
     private const val APP_AR = "(?:(?:في|على|علي|عبر|ب|بال|من)\\s*(?:ال)?(?:واتساب|واتس اب|واتس|الواتس))"
     private const val SEND_EN = "(?:send|text|message|msg|tell|whatsapp|write)"
@@ -76,11 +80,19 @@ object CommandParser {
     }
 
     private fun splitContactAndMessage(s: String): AgentCommand? {
-        val sep = SEPARATORS.find(s) ?: return null // without a separator the name's end is a guess: ask instead
+        // Without a separator the name's end is a guess: take the first word, and mark it so the
+        // send is always shown for approval ("أرسل لأحمد سأتأخر").
+        val sep = SEPARATORS.find(s) ?: return guessFirstWord(s)
         val contact = stripApp(s.substring(0, sep.range.first)).trim()
         val message = s.substring(sep.range.last + 1).trim()
         if (contact.isEmpty() || message.isEmpty() || contact.split(' ').size > 4) return null
         return AgentCommand.SendMessage(contact, message)
+    }
+
+    private fun guessFirstWord(s: String): AgentCommand? {
+        val parts = s.trim().split(' ', limit = 2)
+        if (parts.size < 2 || parts[0].isBlank() || parts[1].isBlank()) return null
+        return AgentCommand.SendMessage(parts[0], parts[1].trim(), guessed = true)
     }
 
     /** Removes "في واتساب" / "on WhatsApp" wherever it sits next to the name. */

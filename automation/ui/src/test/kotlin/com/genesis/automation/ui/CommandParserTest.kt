@@ -35,8 +35,15 @@ class CommandParserTest {
 
     @Test
     fun unclearIsUnknown() {
-        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لأحمد سأتأخر"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("ما الطقس اليوم؟"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse(""))
+    }
+
+    @Test
+    fun withoutSeparatorTheFirstWordIsAGuessedName() {
+        assertEquals(AgentCommand.SendMessage("أحمد", "سأتأخر", guessed = true), CommandParser.parse("أرسل لأحمد سأتأخر"))
+        assertEquals(AgentCommand.SendMessage("محمد", "كيفك يا غالي", guessed = true), CommandParser.parse("ابعت لمحمد كيفك يا غالي"))
+        assertEquals(AgentCommand.SendMessage("Sara", "see you soon", guessed = true), CommandParser.parse("text Sara see you soon"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لأحمد"))
     }
 }

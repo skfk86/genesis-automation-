@@ -80,8 +80,9 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Shows the curtain for the whole task. Touches on the curtain are absorbed (they cannot
      * disturb WhatsApp); the stop button and the volume-down key stop the task at once.
      */
-    suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط") = withContext(Dispatchers.Main) {
+    suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط", autoApprove: Boolean = false) = withContext(Dispatchers.Main) {
         stopSignal.reset()
+        this@GenesisAccessibilityService.autoApprove = autoApprove
         curtainCheck = "unchecked"
         taskActive = true
         overlays.showCurtain(title) { stopSignal.stop("stop button") }
@@ -118,7 +119,11 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     }
 
     /** Approval shown on top of the target app. Cancelled (= rejected) if the task is stopped. */
+    /** The user chose "send without asking" and this task's command was clear. */
+    @Volatile private var autoApprove = false
+
     val approvalGate = ApprovalGate { r: ApprovalRequest ->
+        if (autoApprove) return@ApprovalGate ApprovalDecision.Approved
         val answer = CompletableDeferred<Boolean>()
         withContext(Dispatchers.Main) { overlays.showApproval(r.title, r.app, r.content) { answer.complete(it) } }
         var result: Boolean? = null

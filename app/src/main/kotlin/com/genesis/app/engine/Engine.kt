@@ -75,14 +75,14 @@ object Engine {
      * Runs a task through the accessibility service, with the curtain and stop button shown for
      * its whole duration. [onProgress] hears each step as it starts (any thread).
      */
-    suspend fun run(context: Context, task: UiTask, onProgress: (StepProgress) -> Unit = {}): RunReport {
+    suspend fun run(context: Context, task: UiTask, autoApprove: Boolean = false, onProgress: (StepProgress) -> Unit = {}): RunReport {
         val service = GenesisAccessibilityService.instance
         val report = if (service == null) {
             val now = System.currentTimeMillis()
             RunReport(task.id, task.name, "none", now, now, RunResult.FAILED,
                 "خدمة إمكانية الوصول غير مفعّلة", emptyList(), emptyList())
         } else {
-            service.beginTask()
+            service.beginTask(autoApprove = autoApprove)
             try {
                 withContext(Dispatchers.Default) {
                     UiRunner(service, SystemEngineClock, service.stopSignal, service.approvalGate, ledger(context), pacer(),
