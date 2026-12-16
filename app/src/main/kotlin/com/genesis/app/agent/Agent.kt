@@ -9,7 +9,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.genesis.app.ai.AiModel
+import com.genesis.app.ai.AiException
 import com.genesis.app.ai.ClaudeModel
+import com.genesis.app.ai.GroqModel
 import com.genesis.app.engine.Engine
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
@@ -62,7 +64,10 @@ class Agent(private val appContext: Context) {
     private val secrets = SecretStore(appContext)
     private var nextId = 1L
 
-    private fun model(): AiModel? = secrets.get(SecretStore.CLAUDE_KEY)?.let { ClaudeModel(it) }
+    /** The user's AI (BYOK): Groq if its key is saved, else Claude, else none (offline parser only). */
+    private fun model(): AiModel? =
+        secrets.get(SecretStore.GROQ_KEY)?.let { GroqModel(it) }
+            ?: secrets.get(SecretStore.CLAUDE_KEY)?.let { ClaudeModel(it) }
 
     fun submit(raw: String) {
         val text = raw.trim()
@@ -90,7 +95,8 @@ class Agent(private val appContext: Context) {
             if (ai != null) {
                 reply.text = "أفهم طلبك بالذكاء الاصطناعي…"
                 command = runCatching { ai.understand(text) }.getOrElse {
-                    reply.text = "تعذّر الاتصال بالذكاء الاصطناعي (${it.javaClass.simpleName}). جرّب صيغة مثل: أرسل لأحمد: مرحبا"
+                    val why = (it as? AiException)?.userMessage ?: "تعذّر الاتصال بالذكاء الاصطناعي (${it.javaClass.simpleName})."
+                    reply.text = "$why\nجرّب صيغة مثل: أرسل لأحمد: مرحبا"
                     reply.status = Status.FAILED
                     return
                 }

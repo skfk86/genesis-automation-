@@ -32,14 +32,16 @@ import com.genesis.app.service.GenesisAccessibilityService
 fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
-    var hasKey by remember { mutableStateOf(store.has(SecretStore.CLAUDE_KEY)) }
+    var provider by remember { mutableStateOf(AiProvider.active(store)) }
     val serviceOn = GenesisAccessibilityService.instance != null
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("الإعدادات", color = Calm.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
         Row2("خدمة تسهيل الاستخدام", if (serviceOn) "مفعّلة" else "غير مفعّلة", "الإعداد") { onOpenSetup() }
-        Row2("مفتاح Claude", if (hasKey) "محفوظ ومشفّر على الهاتف" else "غير مضاف (الأوامر الأساسية تعمل بدونه)", if (hasKey) "حذف" else "إضافة") {
-            if (hasKey) { store.put(SecretStore.CLAUDE_KEY, null); hasKey = false } else onOpenSetup()
+        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("الذكاء الاصطناعي", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)", color = Calm.Muted, fontSize = 13.sp)
+            AiKeySection(onChanged = { provider = AiProvider.active(store) })
         }
         Row2("تقرير الأداء", "${Engine.history.size} مهمة. بلا نصوص رسائل، للنتائج والخطوات فقط", "مشاركة") {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain")

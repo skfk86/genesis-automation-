@@ -38,6 +38,17 @@ internal class Overlays(private val context: Context) {
 
     val approvalVisible: Boolean get() = approvalPanel != null
 
+    /** For diagnostics: is the curtain really on screen (attached, visible, has a size)? */
+    fun curtainState(): String {
+        val v = curtain ?: return "absent"
+        return when {
+            !v.isAttachedToWindow -> "not-attached"
+            !v.isShown -> "not-shown"
+            v.width == 0 || v.height == 0 -> "zero-size"
+            else -> "shown-${v.width}x${v.height}"
+        }
+    }
+
     private val regular: Typeface? = runCatching { context.resources.getFont(R.font.readex_regular) }.getOrNull()
     private val medium: Typeface? = runCatching { context.resources.getFont(R.font.readex_medium) }.getOrNull()
     private val semibold: Typeface? = runCatching { context.resources.getFont(R.font.readex_semibold) }.getOrNull()

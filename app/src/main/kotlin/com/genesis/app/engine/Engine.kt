@@ -87,7 +87,7 @@ object Engine {
                 withContext(Dispatchers.Default) {
                     UiRunner(service, SystemEngineClock, service.stopSignal, service.approvalGate, ledger(context), pacer(),
                         progress = { p -> service.showProgress(p.label, p.index, p.total); onProgress(p) }).run(task)
-                }
+                }.let { it.copy(backend = it.backend + ";curtain=" + service.curtainCheck) }
             } finally {
                 service.endTask()
             }

@@ -82,14 +82,35 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      */
     suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط") = withContext(Dispatchers.Main) {
         stopSignal.reset()
+        curtainCheck = "unchecked"
         taskActive = true
         overlays.showCurtain(title) { stopSignal.stop("stop button") }
     }
 
     /** Called from any thread with the step that is starting. */
     fun showProgress(step: String, index: Int, total: Int) {
-        mainHandler.post { if (taskActive) overlays.updateCurtain(step, index, total) }
+        mainHandler.post {
+            if (!taskActive) return@post
+            overlays.updateCurtain(step, index, total)
+            // Once the target app is open (after step 1), note whether the curtain is truly on
+            // top: our overlay must be listed above the app among the screen's windows.
+            if (index == 1) curtainCheck = overlays.curtainState() + ";top=" + topWindowType()
+        }
     }
+
+    /** Diagnostics for the last task, added to its report (no message text). */
+    @Volatile var curtainCheck: String = "unchecked"
+        private set
+
+    private fun topWindowType(): String = runCatching {
+        val top = windows.maxByOrNull { it.layer } ?: return "none"
+        when (top.type) {
+            AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "overlay"
+            AccessibilityWindowInfo.TYPE_APPLICATION -> "app:" + (top.root?.packageName ?: "?")
+            AccessibilityWindowInfo.TYPE_SYSTEM -> "system"
+            else -> "type" + top.type
+        }
+    }.getOrDefault("error")
 
     suspend fun endTask() = withContext(Dispatchers.Main) {
         taskActive = false
