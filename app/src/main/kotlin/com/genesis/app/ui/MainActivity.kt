@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        askForNotificationsOnce()
         setContent {
             CalmTheme {
                 val rtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
@@ -37,6 +38,17 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** Android 13+: GENESIS may only notify after the person allows it. Asked once; Settings can change it later. */
+private fun ComponentActivity.askForNotificationsOnce() {
+    if (android.os.Build.VERSION.SDK_INT < 33) return
+    if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+    val prefs = getSharedPreferences("genesis", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("asked_notifications", false)) return
+    prefs.edit().putBoolean("asked_notifications", true).apply()
+    registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+        .launch(android.Manifest.permission.POST_NOTIFICATIONS)
 }
 
 private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS }

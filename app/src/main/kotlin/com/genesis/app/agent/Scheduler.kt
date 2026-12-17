@@ -55,23 +55,41 @@ object Scheduler {
         alarms(context).cancel(pending(context, id))
     }
 
-    /** Removes and returns the task whose alarm fired (null if it was cancelled meanwhile). */
+    /**
+     * The task whose alarm fired, if it is still due. Nothing is removed yet: the agent may have to
+     * wait for the phone to be unlocked, and Android can close GENESIS meanwhile. A retry alarm ten
+     * minutes later brings it back, so a due task is never lost; [claim] removes it when it starts.
+     */
     @Synchronized
     fun take(context: Context, id: Long): ScheduledTask? {
+        val task = all(context).firstOrNull { it.id == id } ?: return null
+        if (task.atMillis > System.currentTimeMillis() + 5_000) { arm(context, task); return null } // moved meanwhile
+        arm(context, task.copy(atMillis = System.currentTimeMillis() + RETRY_MS))
+        return task
+    }
+
+    /**
+     * Marks a due task as started: a one-time task is removed, a repeating one moves to its next time.
+     * False when it already started (two alarms raced) or was cancelled: then it must not run.
+     */
+    @Synchronized
+    fun claim(context: Context, id: Long): Boolean {
         val list = all(context)
-        val task = list.firstOrNull { it.id == id } ?: return null
+        val task = list.firstOrNull { it.id == id } ?: return false
+        val now = System.currentTimeMillis()
+        if (task.atMillis > now + 5_000) return false
         if (task.repeatDays > 0) {
-            // A repeating task stays: move it to its next time (same local hour) and arm it again.
+            // Same local hour on the next day or week (daylight saving keeps the hour).
             var next = Instant.ofEpochMilli(task.atMillis).atZone(ZoneId.systemDefault())
-            val now = System.currentTimeMillis()
             while (next.toInstant().toEpochMilli() <= now) next = next.plusDays(task.repeatDays.toLong())
             val moved = task.copy(atMillis = next.toInstant().toEpochMilli())
             save(context, list.map { if (it.id == id) moved else it })
             arm(context, moved)
         } else {
             save(context, list - task)
+            alarms(context).cancel(pending(context, id))
         }
-        return task
+        return true
     }
 
     /** After a reboot or an update alarms are gone: arm them again (missed ones run now). */
@@ -121,6 +139,7 @@ object Scheduler {
     private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
 
     const val EXTRA_ID = "genesis.schedule.id"
+    private const val RETRY_MS = 10 * 60_000L
 }
 
 /** The alarm for one scheduled command (explicit intent, not exported). */

@@ -94,7 +94,8 @@ class ExtensionsTest {
     @Test fun writingToolsNeedApprovalUnlessAutoApproved() = runTest {
         val client = McpClient("https://x/mcp", Connectors.authHeaders("k"), FakeMcpServer(sse = false))
         val tools = client.listTools()
-        val bound = Connectors.bind(ConnectorConfig("1", "GitHub", "https://x"), client, tools)
+        // A library connector: its read-only tools run without asking (a typed-in server's would ask).
+        val bound = Connectors.bind(ConnectorConfig("1", "GitHub", "https://x", preset = "github"), client, tools)
         assertEquals(listOf("github__list_issues", "github__create_issue"), bound.map { it.spec.name })
         assertEquals(listOf(false, true), bound.map { it.spec.needsApproval })
         val auto = Connectors.bind(ConnectorConfig("1", "GitHub", "https://x", autoApprove = true), client, tools)

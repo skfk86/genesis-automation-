@@ -208,11 +208,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
             Text("يبحث الوكيل ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
-                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
             Divider()
             Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text("يتبعها الوكيل في كل طلب وفي الرد التلقائي. مثلاً: أنا من السودان، أخاطب الناس بلطف، أبوي اسمه في الهاتف «الوالد».",
-                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
             Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(14.dp)) {
                 if (instructions.isEmpty()) Text("اكتب تعليماتك هنا…", color = Calm.Muted, fontSize = 14.sp)
                 BasicTextField(
@@ -224,7 +224,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Divider()
             Text("أوامر مختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text("احفظ طلباً طويلاً باسم قصير ثم اكتب /الاسم في المحادثة. استخدم {النص} لمكان ما تكتبه بعد الاسم.",
-                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
             commands.forEach { (name, template) ->
                 ListRow("/$name\n$template", "حذف") { Prefs.removeCommand(context, name); commands = Prefs.commands(context) }
             }
@@ -321,7 +321,7 @@ private fun PermissionRow(title: String, why: String, on: Boolean, action: Strin
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(why, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text(why, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
         }
         Spacer(Modifier.width(8.dp))
         if (on) Text("مفعّل", color = Calm.Accent, fontSize = 13.sp) else Pill(action, onClick = onAction)

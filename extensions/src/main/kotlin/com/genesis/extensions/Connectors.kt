@@ -23,9 +23,13 @@ data class ConnectorConfig(
 @Serializable
 enum class Permission { ALLOW, ASK, DENY }
 
-/** The permission a tool gets when the person has not chosen one: reading is allowed, writing asks. */
+/**
+ * The permission a tool gets when the person has not chosen one: writing asks. Reading is allowed
+ * without asking only on library connectors ([ConnectorConfig.preset]): "read-only" is the server's
+ * own claim, and a server the person typed in could label a writing tool that way.
+ */
 fun ConnectorConfig.permissionFor(tool: McpTool): Permission =
-    permissions[tool.name] ?: if (tool.readOnly || autoApprove) Permission.ALLOW else Permission.ASK
+    permissions[tool.name] ?: if ((tool.readOnly && preset != null) || autoApprove) Permission.ALLOW else Permission.ASK
 
 object Connectors {
     /** The connector's tools, named so they are unique across connectors. */

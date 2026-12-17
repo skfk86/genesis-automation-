@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -223,7 +224,7 @@ private fun BundleCard(b: BundleEntry, connectorIds: Set<String>, skillNames: Se
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(b.label, color = Calm.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(b.about, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(b.about, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -265,7 +266,7 @@ private fun ConnectorCard(e: ConnectorEntry, installed: Boolean, expandedCard: B
                     Primary("إضافة ${e.label}", enabled = true) { Connecting.connect(context, e, AuthKind.NONE) }
                 }
                 if (AuthKind.OAUTH in e.auth) {
-                    Text("تسجيل الدخول بضغطة: تفتح صفحة ${e.label} الرسمية، توافق، ثم تعود هنا. لا نرى كلمة مرورك.", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                    Text("تسجيل الدخول بضغطة: تفتح صفحة ${e.label} الرسمية، توافق، ثم تعود هنا. لا نرى كلمة مرورك.", color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
                     Primary("تسجيل الدخول إلى ${e.label}", enabled = true) { Connecting.connect(context, e, AuthKind.OAUTH) }
                 }
                 if (AuthKind.KEY in e.auth) {
@@ -275,7 +276,7 @@ private fun ConnectorCard(e: ConnectorEntry, installed: Boolean, expandedCard: B
                         Text("احصل على مفتاح من ${e.label} ←", color = Calm.Accent, fontSize = 14.sp,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.padding(vertical = 4.dp))
                     }
-                    e.keyHint?.let { Text(it, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+                    e.keyHint?.let { Text(it, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp) }
                     Primary("ربط بالمفتاح", enabled = key.isNotBlank()) { Connecting.connect(context, e, AuthKind.KEY, key); key = "" }
                 }
             }
@@ -324,7 +325,7 @@ private fun Installed(connectors: List<ConnectorConfig>, skills: List<Skill>, on
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(entry?.label ?: s.name, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(entry?.about ?: s.description, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 3)
+                    Text(entry?.about ?: s.description, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 3)
                 }
                 Spacer(Modifier.width(8.dp))
                 Toggle(on) { ExtensionStore.setSkillEnabled(context, s.name, it); onChanged() }
@@ -361,7 +362,7 @@ private fun ConnectorPanel(config: ConnectorConfig, onChanged: () -> Unit) {
             Text(config.label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             val how = when (config.auth) { AuthKind.OAUTH -> "مسجّل الدخول"; AuthKind.KEY -> "بمفتاح"; AuthKind.NONE -> "بلا حساب" }
             Text(status ?: ((if (config.enabled) "مفعّل" else "متوقف") + " · " + how + " · اضغط للإدارة"),
-                color = if (ok) Calm.Muted else Calm.Danger, fontSize = 12.sp, lineHeight = 18.sp)
+                color = if (ok) Calm.Muted else Calm.Danger, fontSize = 13.sp, lineHeight = 19.sp)
         }
         Toggle(config.enabled) { ExtensionStore.update(context, config.copy(enabled = it)); onChanged() }
     }
@@ -424,7 +425,7 @@ private fun ToolPermissions(config: ConnectorConfig, onChanged: () -> Unit) {
         val current = config.copy(permissions = perms).permissionFor(t)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(t.title ?: t.name.replace('_', ' '), color = Calm.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            if (t.description.isNotBlank()) Text(t.description, color = Calm.Muted, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 2)
+            if (t.description.isNotBlank()) Text(t.description, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 2)
             Segmented(listOf("مسموح", "اسألني", "ممنوع"), choices.indexOf(current)) { i ->
                 perms = perms + (t.name to choices[i])
                 ExtensionStore.update(context, config.copy(permissions = perms))
@@ -451,7 +452,7 @@ private fun CustomServerSetup(onDone: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("خادم MCP خاص", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("أي خدمة لها رابط MCP يبدأ بـ https", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text("أي خدمة لها رابط MCP يبدأ بـ https", color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
         }
         Text(if (open) "−" else "+", color = Calm.Accent, fontSize = 22.sp)
     }
@@ -486,11 +487,13 @@ private fun SkillImport(onDone: () -> Unit) {
     var url by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    // A skill from outside is read by the person before it is saved: its words become the agent's instructions.
+    var draft by remember { mutableStateOf<ExtensionStore.SkillDraft?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        message = runCatching { ExtensionStore.importSkillFile(context, uri) }.fold(
-            onSuccess = { onDone(); true to "✓ أُضيفت مهارة «${it.name}»" },
-            onFailure = { false to ((it as? SkillException)?.userMessage ?: "تعذّر قراءة الملف.") },
+        runCatching { ExtensionStore.readSkillFile(context, uri) }.fold(
+            onSuccess = { draft = it; message = null },
+            onFailure = { message = false to ((it as? SkillException)?.userMessage ?: "تعذّر قراءة الملف.") },
         )
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -498,7 +501,7 @@ private fun SkillImport(onDone: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("مهارة من رابط أو ملف", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("ملف SKILL.md (نفس صيغة مهارات Claude)", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text("ملف SKILL.md (نفس صيغة مهارات Claude)", color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
         }
     }
     Field(url, "رابط الملف أو مجلده على GitHub") { url = it.trim() }
@@ -508,14 +511,38 @@ private fun SkillImport(onDone: () -> Unit) {
             if (busy || url.isBlank()) return@Pill
             busy = true; message = null
             scope.launch {
-                message = runCatching { ExtensionStore.downloadSkill(context, url) }.fold(
-                    onSuccess = { url = ""; onDone(); true to "✓ أُضيفت مهارة «${it.name}»" },
-                    onFailure = { false to ((it as? SkillException)?.userMessage ?: "تعذّر التحميل (${it.javaClass.simpleName}).") },
+                runCatching { ExtensionStore.fetchSkill(context, url) }.fold(
+                    onSuccess = { draft = it },
+                    onFailure = { message = false to ((it as? SkillException)?.userMessage ?: "تعذّر التحميل (${it.javaClass.simpleName}).") },
                 )
                 busy = false
             }
         }
         Pill("من ملف") { pick.launch(arrayOf("text/*", "application/octet-stream")) }
+    }
+    draft?.let { d ->
+        Column(
+            Modifier.fillMaxWidth().background(Calm.Amber.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .border(1.dp, Calm.Amber.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("اقرأ المهارة «${d.skill.name}» قبل إضافتها", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("المصدر: ${d.source}\nكلام المهارة يصبح تعليمات للوكيل. أضفها فقط إن كنت تثق بمصدرها. وأي إرسال أو جدولة يطلبها الوكيل سيسألك أولاً مهما قالت المهارة.",
+                color = Calm.Amber, fontSize = 13.sp, lineHeight = 19.sp)
+            Text(d.text.take(4_000), color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+                    .background(Calm.Surface, RoundedCornerShape(10.dp)).padding(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("أضف المهارة") {
+                    message = runCatching { ExtensionStore.addDraft(context, d) }.fold(
+                        onSuccess = { url = ""; onDone(); true to "✓ أُضيفت مهارة «${it.name}»" },
+                        onFailure = { false to ((it as? SkillException)?.userMessage ?: "تعذّر حفظ المهارة.") },
+                    )
+                    draft = null
+                }
+                Pill("إلغاء") { draft = null }
+            }
+        }
     }
 }
 
@@ -545,7 +572,7 @@ private fun AuthBadge(kind: AuthKind) {
     ) {
         Glyph(glyph, color, 13.dp)
         Spacer(Modifier.width(5.dp))
-        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }
 

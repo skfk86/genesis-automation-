@@ -117,7 +117,7 @@ private fun TimelineRow(s: StepLine, last: Boolean) {
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     s.detail?.let { src ->
-                        Text(src, color = Calm.Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                        Text(src, color = Calm.Accent, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                             modifier = Modifier.background(Calm.Accent.copy(alpha = 0.12f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
                         Spacer(Modifier.width(6.dp))
                     }

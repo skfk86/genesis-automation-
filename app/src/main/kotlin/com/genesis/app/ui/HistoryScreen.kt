@@ -47,7 +47,12 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var entries by remember { mutableStateOf(ActivityLog.all(context)) }
+    // Read from disk off the main thread, so opening the page never stutters.
+    var loaded by remember { mutableStateOf<List<com.genesis.app.agent.ActivityEntry>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ActivityLog.all(context) }
+    }
+    val entries = loaded.orEmpty()
     var filter by remember { mutableStateOf(0) } // 0 all, 1 done, 2 not done
     var confirmClear by remember { mutableStateOf(false) }
     val shown = when (filter) {
@@ -83,7 +88,7 @@ fun HistoryScreen(onBack: () -> Unit) {
                     color = Calm.Danger, fontSize = 13.sp,
                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                         .clickable {
-                            if (confirmClear) { ActivityLog.clear(context); entries = emptyList(); confirmClear = false } else confirmClear = true
+                            if (confirmClear) { ActivityLog.clear(context); loaded = emptyList(); confirmClear = false } else confirmClear = true
                         }.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -101,7 +106,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (entries.isEmpty()) "لا توجد مهام بعد.\nكل ما أفعله سيظهر هنا." else "لا شيء هنا.",
+                    if (loaded == null) "أحمّل السجل…" else if (entries.isEmpty()) "لا توجد مهام بعد.\nكل ما أفعله سيظهر هنا." else "لا شيء هنا.",
                     color = Calm.Muted, fontSize = 15.sp, lineHeight = 24.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }

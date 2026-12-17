@@ -7,6 +7,7 @@ import com.genesis.app.BuildConfig
 import com.genesis.app.service.GenesisAccessibilityService
 import com.genesis.automation.ui.EffectLedger
 import com.genesis.automation.ui.EffectRecord
+import com.genesis.automation.ui.EffectState
 import com.genesis.automation.ui.EffectStore
 import com.genesis.automation.ui.EngineClock
 import com.genesis.automation.ui.Pacer
@@ -16,6 +17,7 @@ import com.genesis.automation.ui.StepProgress
 import com.genesis.automation.ui.UiRunner
 import com.genesis.automation.ui.UiTask
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -39,6 +41,10 @@ class FileEffectStore(private val file: File) : EffectStore {
 
     @Synchronized override fun put(record: EffectRecord) {
         map[record.key] = record
+        // Keep the file small: settled records older than a week can go (an unclear one stays until checked).
+        val cutoff = record.updatedAtMillis - 7 * 24 * 60 * 60_000L
+        map.values.removeAll { it.updatedAtMillis < cutoff && it.state != EffectState.UNKNOWN && it.state != EffectState.ATTEMPTED }
+        while (map.size > 500) map.remove(map.keys.first())
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(Json.encodeToString(serializer, map.values.toList()))
         tmp.renameTo(file)
@@ -102,7 +108,8 @@ object Engine {
                 }.let { it.copy(backend = it.backend + ";curtain=" + service.curtainCheck) }
                     .also { r -> runCatching { beforeHide(r) } }
             } finally {
-                service.endTask()
+                // Even when the request was cancelled (stop in chat), the curtain must come down.
+                withContext(NonCancellable) { service.endTask() }
             }
         }
         record(context, report)
@@ -111,9 +118,19 @@ object Engine {
 
     /** Adds a report produced outside the runner (for example the read-only screen test). */
     fun record(context: Context, report: RunReport) {
-        synchronized(runs) { runs += report }
-        File(context.filesDir, "reports.jsonl").appendText(report.toJson().replace("\n", "") + "\n")
+        synchronized(runs) { runs += report; while (runs.size > 100) runs.removeAt(0) }
+        runCatching {
+            val f = File(context.filesDir, "reports.jsonl")
+            f.appendText(report.toJson().replace("\n", "") + "\n")
+            if (f.length() > 500_000) f.writeText(f.readLines().takeLast(200).joinToString("\n", postfix = "\n"))
+        }
     }
+
+    /**
+     * One budget for every send, whatever the path (screen, notification reply, email): at most 5 in
+     * 10 minutes. False when it is used up.
+     */
+    fun reserveSend(): Boolean = pacer().tryReserveEffect()
 
     fun deviceInfo(context: Context): DeviceInfo {
         val pm = context.packageManager

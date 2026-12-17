@@ -47,6 +47,8 @@ class SafetyPolicy(
             "block", "report", "unfriend", "change password", "uninstall", "factory reset",
             "دفع", "ادفع", "شراء", "اشتر", "تحويل", "حذف", "احذف", "تسجيل الخروج", "خروج من الحساب",
             "حظر", "ابلاغ", "إبلاغ", "إلغاء الصداقة", "تغيير كلمة المرور", "إلغاء التثبيت", "إعادة ضبط المصنع",
+            // The settings that grant this kind of power: never changed by the engine itself.
+            "accessibility", "إمكانية الوصول", "تسهيل الاستخدام", "device admin", "مشرف الجهاز",
         )
 
         /** Never automated, even if a user adds them: package installer, GENESIS itself, password managers. */
@@ -55,7 +57,6 @@ class SafetyPolicy(
             "com.google.android.packageinstaller",
             "com.android.packageinstaller",
             "com.genesis.app",
-            "com.android.settings.accessibility",
         )
         val BLOCKED_PREFIXES = listOf("com.x8bit.bitwarden", "com.lastpass", "com.onepassword", "com.agilebits", "com.paypal", "com.google.android.apps.walletnfcrel")
     }
@@ -107,6 +108,7 @@ class Pacer(
     }
 
     /** False when the external-effect budget for the window is used up. */
+    @Synchronized
     fun tryReserveEffect(): Boolean {
         val now = clock.nowMillis()
         while (effectTimes.isNotEmpty() && now - effectTimes.first() > windowMillis) effectTimes.removeFirst()

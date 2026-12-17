@@ -138,7 +138,11 @@ object ExtensionStore {
 
     private fun fileName(name: String) = name.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").take(60) + ".md"
 
-    suspend fun downloadSkill(c: Context, url: String): Skill = withContext(Dispatchers.IO) {
+    /** A skill read from a link or a file, checked but not saved yet: the person reads it first. */
+    class SkillDraft(val skill: Skill, val text: String, val fallbackName: String?, val source: String)
+
+    /** Downloads a SKILL.md and checks it, without saving: [addDraft] saves it once the person agrees. */
+    suspend fun fetchSkill(c: Context, url: String): SkillDraft = withContext(Dispatchers.IO) {
         val raw = Skills.rawUrl(url)
         val text = try {
             UrlConnectionTransport(20_000).send("GET", raw, emptyMap(), null).use { r ->
@@ -155,14 +159,18 @@ object ExtensionStore {
         } catch (e: java.io.IOException) {
             throw SkillException("تعذّر تحميل الرابط (${e.javaClass.simpleName}). تأكد من الإنترنت.")
         }
-        addSkill(c, text, raw.substringBeforeLast("/SKILL.md").substringAfterLast('/').takeIf { raw.endsWith("/SKILL.md") })
+        val fallback = raw.substringBeforeLast("/SKILL.md").substringAfterLast('/').takeIf { raw.endsWith("/SKILL.md") }
+        SkillDraft(Skills.parse(text, fallback), text, fallback, raw)
     }
 
-    fun importSkillFile(c: Context, uri: Uri): Skill {
+    fun readSkillFile(c: Context, uri: Uri): SkillDraft {
         val text = c.contentResolver.openInputStream(uri)?.use { it.readBytes().take(Skills.MAX_SIZE + 1).toByteArray().toString(Charsets.UTF_8) }
             ?: throw SkillException("تعذّر فتح الملف.")
-        return addSkill(c, text)
+        return SkillDraft(Skills.parse(text, null), text, null, "ملف من الهاتف")
     }
+
+    /** Saves a skill the person read and accepted. */
+    fun addDraft(c: Context, d: SkillDraft): Skill = addSkill(c, d.text, d.fallbackName)
 
     /** True when the agent loop has something beyond the phone's own commands. */
     fun active(c: Context) = connectors(c).any { it.enabled } || activeSkills(c).isNotEmpty()

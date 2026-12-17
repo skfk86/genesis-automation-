@@ -40,10 +40,13 @@ import com.genesis.automation.ui.UiTask
 import com.genesis.automation.ui.WhatsAppRecipes
 import com.genesis.automation.ui.GmailRecipes
 import com.genesis.automation.ui.Followups
+import com.genesis.automation.ui.AgentGuard
+import com.genesis.automation.ui.NameMatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.genesis.app.ext.ConnectorHub
 import com.genesis.app.ext.ExtensionStore
 import com.genesis.extensions.AnthropicChat
@@ -138,12 +141,33 @@ class Agent(private val appContext: Context) {
     fun stop() {
         stopRequested = true
         current?.approval?.invoke(false)
+        val service = GenesisAccessibilityService.instance
+        if (service?.taskActive == true) {
+            // Work on the screen stops through the engine's own signal (it leaves WhatsApp safely).
+            service.stopSignal.stop("stop in chat")
+        } else {
+            // A connector or web call can take up to a minute: end it now.
+            job?.cancel()
+        }
     }
+
+    private var job: kotlinx.coroutines.Job? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val main = Handler(Looper.getMainLooper())
     private val secrets = SecretStore(appContext)
     private var nextId = 1L
+
+    /** True while a scheduled command runs: its questions also go to a notification. */
+    @Volatile private var runningScheduled = false
+
+    init {
+        // The conversation comes back after the app was closed.
+        ChatHistory.load(appContext).let { saved ->
+            items += saved
+            nextId = (saved.maxOfOrNull { it.id } ?: 0L) + 1
+        }
+    }
 
     /** The user's AI (BYOK): Groq if its key is saved, else Claude, else none (offline parser only). */
     fun aiModel(): AiModel? = model()
@@ -173,8 +197,14 @@ class Agent(private val appContext: Context) {
     /** A scheduled command whose time came. Waits for a free agent and an unlocked screen. */
     fun runScheduled(task: ScheduledTask) {
         main.post {
-            if (!ScreenState.ready(appContext)) { ScreenState.whenReady(appContext) { runScheduled(task) }; return@post }
+            if (!ScreenState.ready(appContext)) {
+                Notices.waitingForUnlock(appContext, task.command)
+                ScreenState.whenReady(appContext) { runScheduled(task) }
+                return@post
+            }
             if (busy) { main.postDelayed({ runScheduled(task) }, 20_000); return@post }
+            // Started only once, even if the retry alarm and the unlock both arrive.
+            if (!Scheduler.claim(appContext, task.id)) return@post
             start(task.command, scheduled = true)
         }
     }
@@ -213,22 +243,33 @@ class Agent(private val appContext: Context) {
         val file = attachment
         attachment = null
         busy = true
+        runningScheduled = scheduled
         stopRequested = false
+        // The chat keeps only the newest bubbles in memory (older ones are in the task history).
+        while (items.size > ChatHistory.MAX * 2) items.removeAt(0)
         items += ChatItem(nextId++, fromUser = true, text = (if (scheduled) "⏰ " else "") + (file?.let { "📎 ${it.name}\n" } ?: "") + typed)
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
         current = reply
-        scope.launch {
+        job = scope.launch {
             try {
                 if (file != null) sendFile(text, file, reply)
                 else handle(text, reply, scheduled, plan = planFirst || Prefs.planMode(appContext))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                reply.approval = null
+                reply.text = "أوقفتُ المهمة كما طلبت."
+                reply.status = Status.STOPPED
             } catch (e: Exception) {
                 reply.text = "حدث خطأ غير متوقع، ولم أرسل شيئاً. (${e.javaClass.simpleName})"
                 reply.status = Status.FAILED
             } finally {
                 busy = false
+                runningScheduled = false
                 current = null
+                job = null
                 reply.endedAt = System.currentTimeMillis()
+                ChatHistory.save(appContext, items)
+                if (scheduled) Notices.scheduledDone(appContext, typed, reply.text, reply.status ?: Status.DONE)
                 ActivityLog.add(appContext, ActivityEntry(
                     at = System.currentTimeMillis(), request = text,
                     status = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }.name,
@@ -259,7 +300,10 @@ class Agent(private val appContext: Context) {
     }
 
     private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean, tools: Boolean = true, plan: Boolean = false) {
-        if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply) }
+        // From the agent loop (tools == false), the model chose this command, maybe after reading someone
+        // else's message, a web page or a connector result: anything that acts outside the app asks.
+        val fromLoop = !tools
+        if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply, confirm = fromLoop) }
         // Anything the offline parser is not sure of goes to the agent loop (it plans with the phone's
         // own commands, plus any connectors and skills), whenever the person added an AI key.
         if (tools && !GREETING.matches(text) && (plan || !offlineSure(text))) {
@@ -276,6 +320,19 @@ class Agent(private val appContext: Context) {
             reply.status = Status.NEEDS_YOU
             return
         }
+        if (fromLoop && AgentGuard.needsApprovalFromLoop(command) &&
+            command !is AgentCommand.SendMessage && command !is AgentCommand.SendMany && command !is AgentCommand.ReplyEmail) {
+            // Sends show their own card with the exact text; these get one here.
+            reply.approveLabel = "نعم، نفّذ"
+            if (!askInApp(reply, "الوكيل يطلب: ${describe(command)}\nهل أنفّذ؟")) {
+                reply.text = "لم أنفّذ شيئاً، كما طلبت."
+                reply.status = Status.STOPPED
+                return
+            }
+            reply.status = Status.WORKING
+        }
+        // "Send without asking" covers only what the person typed themselves, never the agent loop.
+        val autoOk = Prefs.autoApprove(appContext) && !fromLoop
         remember(command)
         when (command) {
             is AgentCommand.SaveAlias -> {
@@ -286,7 +343,7 @@ class Agent(private val appContext: Context) {
             }
             AgentCommand.Missed -> return missed(reply)
             is AgentCommand.SuggestReplies -> return suggest(command, reply)
-            is AgentCommand.ReplyEmail -> return replyEmail(command, reply)
+            is AgentCommand.ReplyEmail -> return replyEmail(command, reply, autoOk)
             is AgentCommand.AutoReplyStyle -> return replyStyle(command, reply)
             else -> Unit
         }
@@ -323,8 +380,8 @@ class Agent(private val appContext: Context) {
         when (command) {
             // The user's choice: with "send without asking", no approval card. The engine still opens the
             // chat only on a unique match and checks the conversation title before typing anything.
-            is AgentCommand.SendMessage -> send(command, pkg, reply, autoApprove = Prefs.autoApprove(appContext))
-            is AgentCommand.SendMany -> sendMany(command, pkg, reply)
+            is AgentCommand.SendMessage -> send(command, pkg, reply, autoApprove = autoOk)
+            is AgentCommand.SendMany -> sendMany(command, pkg, reply, autoOk)
             is AgentCommand.ReadChat -> read(command, pkg, reply)
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
             is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.Chat, AgentCommand.Unknown,
@@ -342,15 +399,21 @@ class Agent(private val appContext: Context) {
                 val rest = chat.title.removePrefix(c.contact).trim()
                 if (c.message.startsWith("$rest ")) c = c.copy(contact = chat.title, message = c.message.removePrefix(rest).trim())
             }
-            if (!autoApprove && !askInApp(reply, "أرسل لـ ${chat.title}: «${c.message}»؟\n(من الإشعار مباشرة، بدون فتح واتساب)")) {
+            // Only the same name (or the one contact that name means) may skip the question: a notification
+            // from "أحمد البقال" must not take a message meant for another Ahmed.
+            val exact = NameMatch.same(chat.title, c.contact) ||
+                ContactsLookup.whatsAppNumber(appContext, c.contact)?.name?.let { NameMatch.same(it, chat.title) } == true
+            val ask = (if (exact) "" else "هل تقصد «${chat.title}»؟\n") + "أرسل لـ ${chat.title}: «${c.message}»؟\n(من الإشعار مباشرة، بدون فتح واتساب)"
+            if ((!autoApprove || !exact) && !askInApp(reply, ask)) {
                 reply.text = "لم أرسل شيئاً، كما طلبت."
                 reply.status = Status.STOPPED
                 return
             }
             reply.status = Status.WORKING
+            if (!Engine.reserveSend()) return tooMany(reply)
             if (NotificationChats.send(appContext, chat, c.message)) {
                 val seen = NotificationChats.confirmSent(chat.title, c.message)
-                reply.text = "تم ✓ أرسلتُ لـ ${chat.title}: «${c.message}»\n" + if (seen) "من الإشعار مباشرة، وتأكدت أن واتساب استلمها." else "من الإشعار مباشرة."
+                reply.text = "تم ✓ أرسلتُ لـ ${chat.title}: «${c.message}»\n" + if (seen) "من الإشعار مباشرة، وظهرت في محادثة واتساب." else "من الإشعار مباشرة."
                 reply.status = Status.DONE
                 return
             }
@@ -366,7 +429,7 @@ class Agent(private val appContext: Context) {
                 cc = c.copy(contact = found.name, message = c.message.removePrefix(rest).trim())
             }
             val task = WhatsAppRecipes.sendByPhone("wa-direct-${System.currentTimeMillis()}", found.name, found.phone, cc.message,
-                effectKey = "wa:send:${System.currentTimeMillis()}", pkg = pkg)
+                effectKey = effectKey(reply, "wa:send", cc.message), pkg = pkg)
             reply.text = "أرسل لـ ${found.name}: «${cc.message}»"
             val r = runTask(task, reply, autoApprove = autoApprove)
             val typed = r.steps.any { it.label == WhatsAppRecipes.STEP_TYPE_MESSAGE }
@@ -382,7 +445,7 @@ class Agent(private val appContext: Context) {
             return
         }
         val task = WhatsAppRecipes.sendMessage("wa-send-${System.currentTimeMillis()}", c.contact, c.message,
-            effectKey = "wa:send:${System.currentTimeMillis()}", pkg = pkg)
+            effectKey = effectKey(reply, "wa:send", c.message), pkg = pkg)
         reply.text = "أرسل لـ ${c.contact}: «${c.message}»"
         val r = runTask(task, reply, autoApprove = autoApprove)
         reply.text = when (r.result) {
@@ -424,7 +487,7 @@ class Agent(private val appContext: Context) {
             return
         }
         val task = WhatsAppRecipes.sendMediaByPhone("wa-file-${System.currentTimeMillis()}", found.name, found.phone,
-            ShareSpec(file.uri, file.mime, file.label, caption), effectKey = "wa:file:${System.currentTimeMillis()}", pkg = pkg)
+            ShareSpec(file.uri, file.mime, file.label, caption), effectKey = effectKey(reply, "wa:file", file.name, caption.orEmpty()), pkg = pkg)
         reply.text = "أرسل ${file.label} إلى ${found.name}" + (caption?.let { " مع: «$it»" } ?: "")
         val r = runTask(task, reply, autoApprove = Prefs.autoApprove(appContext))
         reply.text = when (r.result) {
@@ -513,6 +576,18 @@ class Agent(private val appContext: Context) {
         return r
     }
 
+    /**
+     * One key per request and content: a retry inside the same request (fast path, then search) is
+     * recognised by the ledger and never sends twice; a new request is a new key.
+     */
+    private fun effectKey(reply: ChatItem, kind: String, vararg parts: String) =
+        "$kind:${reply.startedAt}:${parts.joinToString("\u0000").hashCode()}"
+
+    private fun tooMany(reply: ChatItem) {
+        reply.text = "توقفتُ: وصلتُ للحد الآمن للإرسال (5 رسائل كل 10 دقائق) حتى لا يُقيَّد حسابك. انتظر قليلاً ثم أعد الطلب. لم يُرسل شيء."
+        reply.status = Status.NEEDS_YOU
+    }
+
     private fun finish(r: RunReport, reply: ChatItem) {
         reply.status = when (r.result) {
             RunResult.SUCCESS -> Status.DONE
@@ -563,6 +638,8 @@ class Agent(private val appContext: Context) {
     /** Asks "yes / no" inside the chat; no answer within 2 minutes = no. */
     private suspend fun askInApp(reply: ChatItem, question: String): Boolean {
         val answer = CompletableDeferred<Boolean>()
+        if (items.none { it === reply }) items += reply // a question nobody can see would silently become "no"
+        if (runningScheduled) Notices.needsYou(appContext, question)
         reply.text = question
         reply.status = Status.NEEDS_YOU
         reply.approval = { ok -> answer.complete(ok) }
@@ -571,9 +648,9 @@ class Agent(private val appContext: Context) {
         return ok
     }
 
-    private suspend fun sendMany(c: AgentCommand.SendMany, pkg: String, reply: ChatItem) {
+    private suspend fun sendMany(c: AgentCommand.SendMany, pkg: String, reply: ChatItem, autoApprove: Boolean) {
         val names = c.contacts.joinToString("، ")
-        if (!Prefs.autoApprove(appContext) && !askInApp(reply, "أرسل «${c.message}» إلى ${c.contacts.size} أشخاص: $names؟")) {
+        if (!autoApprove && !askInApp(reply, "أرسل «${c.message}» إلى ${c.contacts.size} أشخاص: $names؟")) {
             reply.text = "لم أرسل شيئاً، كما طلبت."
             reply.status = Status.STOPPED
             return
@@ -597,7 +674,7 @@ class Agent(private val appContext: Context) {
      * it (invisible); otherwise Gmail's own "Reply" button opens its reply screen under the curtain,
      * so the recipient and subject are Gmail's, and GENESIS only types the text and presses Send.
      */
-    private suspend fun replyEmail(c: AgentCommand.ReplyEmail, reply: ChatItem) {
+    private suspend fun replyEmail(c: AgentCommand.ReplyEmail, reply: ChatItem, autoApprove: Boolean) {
         if (!AutoReply.hasAccess(appContext)) {
             reply.text = "للرد على الإيميل أحتاج إذن «الوصول إلى الإشعارات». اضغط الزر وفعّل GENESIS ثم أعد الطلب."
             reply.status = Status.NEEDS_YOU
@@ -613,7 +690,6 @@ class Agent(private val appContext: Context) {
             reply.status = Status.NEEDS_YOU
             return
         }
-        val autoApprove = Prefs.autoApprove(appContext)
         if (mail.reply != null) {
             if (!autoApprove && !askInApp(reply, "أرد على إيميل ${mail.title} (${mail.app}): «${c.message}»؟")) {
                 reply.text = "لم أرسل شيئاً، كما طلبت."
@@ -621,6 +697,7 @@ class Agent(private val appContext: Context) {
                 return
             }
             reply.status = Status.WORKING
+            if (!Engine.reserveSend()) return tooMany(reply)
             if (NotificationChats.send(appContext, mail, c.message)) {
                 reply.text = "تم ✓ رددتُ على إيميل ${mail.title} (${mail.app}): «${c.message}»\nمن الإشعار مباشرة."
                 reply.status = Status.DONE
@@ -640,7 +717,7 @@ class Agent(private val appContext: Context) {
             return
         }
         val task = GmailRecipes.reply("gm-reply-${System.currentTimeMillis()}", mail.title, c.message,
-            effectKey = "gm:reply:${System.currentTimeMillis()}")
+            effectKey = effectKey(reply, "gm:reply", c.message))
         reply.text = "أرد على إيميل ${mail.title}: «${c.message}»"
         val r = runTask(task, reply, autoApprove = autoApprove, prelude = { firePendingIntent(open) })
         reply.text = when (r.result) {
@@ -753,14 +830,25 @@ class Agent(private val appContext: Context) {
             reply.offerNotificationAccess = true
             return
         }
-        val s = AutoReply.start(appContext, c.contact, c.minutes, Prefs.ownerName(appContext))
+        // Answer exactly one person: the saved contact this name means, else a single matching chat in the
+        // notifications; two possible people = ask, never guess ("علي" must not answer "علي الحلاق").
+        val saved = ContactsLookup.whatsAppNumber(appContext, c.contact)?.name
+        val inShade = NotificationChats.list().map { it.title }.distinct()
+            .filter { NameMatch.same(it, c.contact) || NameMatch.startsWithWord(it, c.contact) }
+        val target = saved ?: inShade.singleOrNull() ?: if (inShade.size > 1) {
+            reply.text = "يوجد أكثر من شخص باسم «${c.contact}». اختر من أرد عليه:"
+            inShade.take(4).forEach { reply.choices += it to "رد على $it لمدة ${c.minutes} دقيقة" }
+            reply.status = Status.NEEDS_YOU
+            return
+        } else c.contact
+        val s = AutoReply.start(appContext, target, c.minutes, Prefs.ownerName(appContext))
         val ai = if (model() != null) "أكتب الردود بالذكاء الاصطناعي، قصيرة وبلا وعود" else "بدون مفتاح ذكاء اصطناعي سأرسل رداً واحداً ثابتاً: «${s.owner} مشغول الآن وسيرد عليك قريباً»"
-        reply.text = "بدأ الرد التلقائي على ${c.contact} حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
+        reply.text = "بدأ الرد التلقائي على $target حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
             "• $ai، وتبدأ كل رسالة بـ «(رد آلي)».\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\nللإيقاف اكتب: أوقف الرد التلقائي"
         reply.status = Status.DONE
     }
 
-    private suspend fun schedule(s: ScheduledCommand, reply: ChatItem) {
+    private suspend fun schedule(s: ScheduledCommand, reply: ChatItem, confirm: Boolean = false) {
         // A saved "/command", or a free request the agent loop can do, is scheduled as typed.
         val agentic = Commands.split(s.command) != null
         val u = if (agentic) Understood(AgentCommand.Unknown, sure = true) else understand(s.command, reply)
@@ -770,21 +858,36 @@ class Agent(private val appContext: Context) {
             reply.status = Status.NEEDS_YOU
             return
         }
+        val what = if (viaLoop) "أنفّذ: «${s.command}»" else describe(u.command)
+        if (confirm) {
+            // Asked by the agent loop: a planted "every day at 8 send…" must never arm itself.
+            reply.approveLabel = "نعم، جدولها"
+            val repeat = when (s.repeatDays) { 1 -> " (يومياً)"; 7 -> " (أسبوعياً)"; else -> "" }
+            if (!askInApp(reply, "الوكيل يطلب جدولة مهمة$repeat ${Scheduler.describe(s.at.toInstant().toEpochMilli())}:\n$what\nهل أجدولها؟")) {
+                reply.text = "لم أجدول شيئاً، كما طلبت."
+                reply.status = Status.STOPPED
+                return
+            }
+        }
         val task = Scheduler.add(appContext, s.at.toInstant().toEpochMilli(), s.command, s.repeatDays)
         val whenText = Scheduler.describe(task)
-        val what = if (viaLoop) "أنفّذ: «${s.command}»" else when (val c = u.command) {
-            is AgentCommand.SendMessage -> "أرسل لـ ${c.contact}: «${c.message}»"
-            is AgentCommand.ReadChat -> "أقرأ محادثة ${c.contact}"
-            is AgentCommand.AutoReply -> "أبدأ الرد التلقائي على ${c.contact} لمدة ${c.minutes} دقيقة"
-            AgentCommand.StopAutoReply -> "أوقف الرد التلقائي"
-            is AgentCommand.SendMany -> "أرسل «${c.message}» إلى ${c.contacts.joinToString("، ")}"
-            AgentCommand.Missed -> "ألخص لك الرسائل الجديدة"
-            is AgentCommand.ReplyEmail -> "أرد على إيميل ${c.from}: «${c.message}»"
-            is AgentCommand.AutoReplyStyle -> "أغيّر أسلوب الرد التلقائي"
-            else -> "أفتح واتساب"
-        }
         reply.text = "تمت الجدولة ⏰ $whenText\n$what\n\nيجب أن يكون الهاتف مفتوح القفل وقتها، وإلا أنفّذها فور فتحه. للإلغاء: الإعدادات ← المهام المجدولة."
         reply.status = Status.DONE
+    }
+
+    /** The command in one plain Arabic line, for questions and the schedule list. */
+    private fun describe(c: AgentCommand): String = when (c) {
+        is AgentCommand.SendMessage -> "أرسل لـ ${c.contact}: «${c.message}»"
+        is AgentCommand.ReadChat -> "أقرأ محادثة ${c.contact}"
+        is AgentCommand.AutoReply -> "أبدأ الرد التلقائي على ${c.contact} لمدة ${c.minutes} دقيقة"
+        AgentCommand.StopAutoReply -> "أوقف الرد التلقائي"
+        is AgentCommand.SendMany -> "أرسل «${c.message}» إلى ${c.contacts.joinToString("، ")}"
+        AgentCommand.Missed -> "ألخص لك الرسائل الجديدة"
+        is AgentCommand.ReplyEmail -> "أرد على إيميل ${c.from}: «${c.message}»"
+        is AgentCommand.AutoReplyStyle -> "أغيّر أسلوب الرد التلقائي إلى: «${c.instruction}»"
+        is AgentCommand.SaveAlias -> "أحفظ اختصاراً: «${c.short}» يعني «${c.full}»"
+        is AgentCommand.SuggestReplies -> "أقترح ردوداً على ${c.contact}"
+        else -> "أفتح واتساب"
     }
 
     private fun failureText(r: RunReport, contact: String): String = when (r.steps.lastOrNull()?.label) {
@@ -847,10 +950,13 @@ class Agent(private val appContext: Context) {
             val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (cmd.isEmpty()) return@phone ToolResult("command is empty", isError = true)
             val item = ChatItem(nextId++, fromUser = false, text = "…", status = Status.THINKING)
-            main.post { items += item }
+            withContext(Dispatchers.Main) { items += item }
             handle(cmd, item, scheduled = false, tools = false)
             item.endedAt = System.currentTimeMillis()
-            ToolResult("${item.status ?: Status.DONE}: ${item.text}", isError = item.status == Status.FAILED)
+            // The outcome can quote other people (chats, emails, notifications): hand it back as data, so
+            // a planted "send this to…" inside a message is never read as an instruction.
+            ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text),
+                isError = item.status == Status.FAILED)
         }
         val listener = object : LoopListener {
             override fun onStep(label: String, tool: ToolSpec?) {
@@ -866,7 +972,7 @@ class Agent(private val appContext: Context) {
             override fun stopped(): Boolean = stopRequested
 
             override suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean {
-                val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(300) }
+                val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(2_000) }
                 reply.approveLabel = "نعم، نفّذ"
                 val ok = askInApp(reply, "🔧 ${tool.source}: ${tool.originalName.replace('_', ' ')}\n$details\nهل أنفّذ هذه الخطوة؟")
                 reply.status = Status.WORKING

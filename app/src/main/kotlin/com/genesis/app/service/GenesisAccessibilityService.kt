@@ -90,7 +90,18 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         this@GenesisAccessibilityService.autoApprove = autoApprove
         curtainCheck = "unchecked"
         taskActive = true
+        watchKeys(true)
         overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
+    }
+
+    /** The volume-down stop key is watched only while a task runs, not all day (battery and privacy). */
+    private fun watchKeys(on: Boolean) {
+        runCatching {
+            val info = serviceInfo ?: return
+            val flag = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            info.flags = if (on) info.flags or flag else info.flags and flag.inv()
+            serviceInfo = info
+        }
     }
 
     /** Called from any thread with the step that is starting. */
@@ -120,6 +131,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
 
     suspend fun endTask() = withContext(Dispatchers.Main) {
         taskActive = false
+        watchKeys(false)
         overlays.hideAll()
     }
 
