@@ -23,6 +23,8 @@ sealed interface AgentCommand {
     @Serializable data class SuggestReplies(val contact: String) : AgentCommand
     /** "اختصار: أبوي = الوالد": [short] in a command means the saved contact [full]. */
     @Serializable data class SaveAlias(val short: String, val full: String) : AgentCommand
+    /** "رد على إيميل أحمد: …": reply in Gmail to the email from [from] that is in the notifications. */
+    @Serializable data class ReplyEmail(val from: String, val message: String) : AgentCommand
     /** Not a WhatsApp action (a greeting, a question): just answer with [reply]. */
     @Serializable data class Chat(val reply: String) : AgentCommand
     @Serializable data object Unknown : AgentCommand
@@ -54,6 +56,7 @@ object CommandParser {
         if (text.isEmpty()) return AgentCommand.Unknown
         openApp(text)?.let { return it }
         missed(text)?.let { return it }
+        email(text)?.let { return it }
         alias(text)?.let { return it }
         suggest(text)?.let { return it }
         autoReply(text)?.let { return it }
@@ -78,6 +81,13 @@ object CommandParser {
         val ar = Regex("^(?:(?:ماذا|ايش|إيش|وش|شو|ما\\s+الذي|ما\\s+اللي)\\s+فات(?:ني|نى)|(?:ملخص|لخص|لخّص)(?:\\s+لي)?\\s+(?:ال)?رسائل(?:\\s+(?:ال)?جديدة|\\s+(?:غير\\s+المقروءة))?|(?:ال)?رسائل\\s+(?:ال)?جديدة|من\\s+(?:راسلني|كلمني|أرسل\\s+لي))[\\s؟?!.]*$")
         val en = Regex("^(?:what\\s+did\\s+i\\s+miss|unread(?:\\s+messages)?|summari[sz]e\\s+(?:my\\s+)?(?:new|unread)\\s+messages)[\\s?!.]*$", RegexOption.IGNORE_CASE)
         return if (ar.matches(t) || en.matches(t)) AgentCommand.Missed else null
+    }
+
+    private fun email(t: String): AgentCommand? {
+        val m = Regex("^(?:رد|ردّ|جاوب|أجب|اجب)\\s+(?:على|علي)\\s+(?:ال)?(?:إيميل|ايميل|بريد|رسالة\\s+(?:ال)?بريد|إيميلات|ايميلات|الإيميل|الايميل)\\s+(?:من\\s+)?(.+?)\\s*[:：]\\s*(.+)$").find(t)
+            ?: Regex("^reply\\s+to\\s+(?:the\\s+)?e-?mail\\s+from\\s+(.+?)\\s*:\\s*(.+)$", RegexOption.IGNORE_CASE).find(t) ?: return null
+        val from = m.groupValues[1].trim(); val msg = m.groupValues[2].trim()
+        return if (from.isNotEmpty() && msg.isNotEmpty() && from.split(' ').size <= 5) AgentCommand.ReplyEmail(from, msg) else null
     }
 
     private fun alias(t: String): AgentCommand? {

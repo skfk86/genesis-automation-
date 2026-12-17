@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Android 11+ hides other apps unless declared; needed to launch the chat apps under test. -->
     <queries>
@@ -14,6 +15,12 @@
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.genesis.fixture.chat" />
         <package android:name="com.android.settings" />
+        <package android:name="com.google.android.gm" />
+        <!-- App names for "ماذا فاتني؟" (Telegram, Messenger, email apps…): launchable apps only. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

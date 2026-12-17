@@ -74,4 +74,11 @@ class CommandParserTest {
         assertEquals(send("أحمد وداعة", "مرحبا"), CommandParser.parse("أرسل لأحمد وداعة: مرحبا"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لـ أ، ب، ج، د، هـ، و1: كثير"))
     }
+
+    @Test
+    fun email() {
+        assertEquals(AgentCommand.ReplyEmail("أحمد", "شكراً، وصلني"), CommandParser.parse("رد على إيميل أحمد: شكراً، وصلني"))
+        assertEquals(AgentCommand.ReplyEmail("الشركة", "تمام"), CommandParser.parse("رد على الايميل من الشركة: تمام"))
+        assertEquals(AgentCommand.ReplyEmail("John", "Thanks"), CommandParser.parse("reply to email from John: Thanks"))
+    }
 }

@@ -105,4 +105,20 @@ class WhatsAppRecipesTest {
         assertEquals(null, Locator.find(chat, WhatsAppRecipes.conversationTitle("ميتا")))
         assertEquals("محمد اسماعيل", Locator.find(chat, WhatsAppRecipes.conversationTitle("محمد"))?.element?.text)
     }
+
+    @Test
+    fun `direct link by phone opens the chat, checks the title and sends once`() = runTest {
+        val h = Harness(FakeWhatsApp(listOf("أحمد علي", "سارة"), phones = mapOf("249912345678" to "أحمد علي")))
+        val r = h.runner.run(WhatsAppRecipes.sendByPhone("t", "أحمد علي", "+249 91 234 5678", "وصلت 🚗", "k1"))
+        assertEquals(RunResult.SUCCESS, r.result, r.summary)
+        assertEquals(listOf("أحمد علي" to "وصلت 🚗"), h.app.sent)
+    }
+
+    @Test
+    fun `direct link to the wrong person stops before typing`() = runTest {
+        val h = Harness(FakeWhatsApp(listOf("أحمد علي", "سارة"), phones = mapOf("249912345678" to "سارة")))
+        val r = h.runner.run(WhatsAppRecipes.sendByPhone("t", "أحمد علي", "249912345678", "سر", "k2"))
+        assertEquals(RunResult.FAILED, r.result)
+        assertTrue(h.app.sent.isEmpty())
+    }
 }

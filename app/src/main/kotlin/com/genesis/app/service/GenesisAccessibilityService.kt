@@ -150,7 +150,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
-        is UiOp.LaunchApp -> launch(op.packageName, op.fresh)
+        is UiOp.LaunchApp -> launch(op.packageName, op.fresh, op.uri)
     }
 
     private suspend fun tap(target: UiElement): OpResult {
@@ -178,8 +178,13 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return OpResult(gestureSwipe(x, y1, x, y2, 350), "swipe gesture")
     }
 
-    private fun launch(pkg: String, fresh: Boolean): OpResult {
-        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return OpResult(false, "app $pkg not installed or not visible")
+    private fun launch(pkg: String, fresh: Boolean, uri: String? = null): OpResult {
+        val intent = if (uri != null) {
+            // Direct link (e.g. WhatsApp click-to-chat): opens the right chat in one step, no searching.
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).setPackage(pkg)
+        } else {
+            packageManager.getLaunchIntentForPackage(pkg) ?: return OpResult(false, "app $pkg not installed or not visible")
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Fresh: start on the app's home screen, never inside whatever conversation was left open.
         if (fresh) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)

@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.sp
 import com.genesis.app.BuildConfig
 import com.genesis.app.agent.Scheduler
 import com.genesis.app.autoreply.AutoReply
+import com.genesis.app.contacts.ContactsLookup
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
@@ -61,6 +64,18 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
                 else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل».",
                 color = Calm.Muted, fontSize = 13.sp,
             )
+        }
+        var contactsOn by remember { mutableStateOf(ContactsLookup.hasAccess(context)) }
+        val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactsOn = it }
+        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("الإرسال السريع", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(
+                if (contactsOn) "مفعّل: أفتح محادثة واتساب مباشرة برقم جهة الاتصال بدل البحث داخل واتساب، فيصبح الإرسال أسرع وأدق."
+                else "اسمح لي بقراءة جهات الاتصال لأفتح المحادثة مباشرة بالرقم بدل البحث (أسرع وأدق). تبقى الأرقام على هاتفك ولا تُرسل لأي مكان.",
+                color = Calm.Muted, fontSize = 13.sp,
+            )
+            if (!contactsOn) Text("السماح", color = Calm.Accent, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable { askContacts.launch(android.Manifest.permission.READ_CONTACTS) }.padding(vertical = 6.dp))
         }
         var session by remember { mutableStateOf(AutoReply.current(context)) }
         var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }

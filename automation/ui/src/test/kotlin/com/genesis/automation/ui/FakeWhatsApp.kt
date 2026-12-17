@@ -5,6 +5,8 @@ class FakeWhatsApp(
     val contacts: List<String>,
     /** Whether the app reopens the last conversation when launched without "fresh". */
     var lastOpen: String? = null,
+    /** Phone digits -> contact name, for click-to-chat links. */
+    val phones: Map<String, String> = emptyMap(),
 ) : UiBackend {
     override val id = "fake-wa"
     private val pkg = WhatsAppRecipes.PACKAGE
@@ -52,7 +54,15 @@ class FakeWhatsApp(
     override suspend fun perform(op: UiOp): OpResult {
         performed += op
         when (op) {
-            is UiOp.LaunchApp -> if (!op.fresh && lastOpen != null) { screen = "chat"; openChat = lastOpen } else { screen = "home"; query = "" }
+            is UiOp.LaunchApp -> when {
+                op.uri != null -> {
+                    val phone = Regex("phone=(\\d+)").find(op.uri)!!.groupValues[1]
+                    val name = phones[phone]
+                    if (name != null) { screen = "chat"; openChat = name; draft = java.net.URLDecoder.decode(op.uri.substringAfter("text="), "UTF-8") } else screen = "home"
+                }
+                !op.fresh && lastOpen != null -> { screen = "chat"; openChat = lastOpen }
+                else -> { screen = "home"; query = "" }
+            }
             is UiOp.SetText -> if (screen == "search") query = op.text else if (screen == "chat") draft = op.text
             is UiOp.Tap -> when {
                 op.target.resourceId == id("menuitem_search") -> screen = "search"
