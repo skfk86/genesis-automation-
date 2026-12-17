@@ -691,15 +691,18 @@ class Agent(private val appContext: Context) {
     }
 
     private suspend fun schedule(s: ScheduledCommand, reply: ChatItem) {
-        val u = understand(s.command, reply)
-        if (u.command == AgentCommand.Unknown) {
+        // A saved "/command", or a free request the agent loop can do, is scheduled as typed.
+        val agentic = Commands.split(s.command) != null
+        val u = if (agentic) Understood(AgentCommand.Unknown, sure = true) else understand(s.command, reply)
+        val viaLoop = agentic || (u.command == AgentCommand.Unknown && u.error == null && toolModel() != null)
+        if (u.command == AgentCommand.Unknown && !viaLoop) {
             reply.text = (u.error?.let { "$it\n" } ?: "") + "فهمت الوقت لكن لم أفهم الأمر نفسه. مثال:\nبعد ساعة أرسل لأحمد: وصلت"
             reply.status = Status.NEEDS_YOU
             return
         }
-        Scheduler.add(appContext, s.at.toInstant().toEpochMilli(), s.command)
-        val whenText = Scheduler.describe(s.at.toInstant().toEpochMilli())
-        val what = when (val c = u.command) {
+        val task = Scheduler.add(appContext, s.at.toInstant().toEpochMilli(), s.command, s.repeatDays)
+        val whenText = Scheduler.describe(task)
+        val what = if (viaLoop) "أنفّذ: «${s.command}»" else when (val c = u.command) {
             is AgentCommand.SendMessage -> "أرسل لـ ${c.contact}: «${c.message}»"
             is AgentCommand.ReadChat -> "أقرأ محادثة ${c.contact}"
             is AgentCommand.AutoReply -> "أبدأ الرد التلقائي على ${c.contact} لمدة ${c.minutes} دقيقة"

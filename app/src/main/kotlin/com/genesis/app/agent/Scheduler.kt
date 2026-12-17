@@ -18,7 +18,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Serializable
-data class ScheduledTask(val id: Long, val atMillis: Long, val command: String)
+data class ScheduledTask(
+    val id: Long, val atMillis: Long, val command: String,
+    /** 0 = once, 1 = every day, 7 = every week (same local time). */
+    val repeatDays: Int = 0,
+)
 
 /**
  * Commands to run later ("بعد ساعة أرسل لأحمد: …"). Kept on the phone only, armed with
@@ -38,8 +42,8 @@ object Scheduler {
     }.getOrDefault(emptyList()).sortedBy { it.atMillis }
 
     @Synchronized
-    fun add(context: Context, atMillis: Long, command: String): ScheduledTask {
-        val task = ScheduledTask(System.currentTimeMillis(), atMillis, command)
+    fun add(context: Context, atMillis: Long, command: String, repeatDays: Int = 0): ScheduledTask {
+        val task = ScheduledTask(System.currentTimeMillis(), atMillis, command, repeatDays)
         save(context, all(context) + task)
         arm(context, task)
         return task
@@ -56,12 +60,29 @@ object Scheduler {
     fun take(context: Context, id: Long): ScheduledTask? {
         val list = all(context)
         val task = list.firstOrNull { it.id == id } ?: return null
-        save(context, list - task)
+        if (task.repeatDays > 0) {
+            // A repeating task stays: move it to its next time (same local hour) and arm it again.
+            var next = Instant.ofEpochMilli(task.atMillis).atZone(ZoneId.systemDefault())
+            val now = System.currentTimeMillis()
+            while (next.toInstant().toEpochMilli() <= now) next = next.plusDays(task.repeatDays.toLong())
+            val moved = task.copy(atMillis = next.toInstant().toEpochMilli())
+            save(context, list.map { if (it.id == id) moved else it })
+            arm(context, moved)
+        } else {
+            save(context, list - task)
+        }
         return task
     }
 
     /** After a reboot or an update alarms are gone: arm them again (missed ones run now). */
     fun rearmAll(context: Context) = all(context).forEach { arm(context, it) }
+
+    /** "🔁 يومياً · غداً الساعة 8:00 صباحاً" for a repeating task, else just the time. */
+    fun describe(task: ScheduledTask): String = when (task.repeatDays) {
+        1 -> "🔁 يومياً · التالي ${describe(task.atMillis)}"
+        7 -> "🔁 أسبوعياً · التالي ${describe(task.atMillis)}"
+        else -> describe(task.atMillis)
+    }
 
     fun describe(atMillis: Long): String {
         val t = Instant.ofEpochMilli(atMillis).atZone(ZoneId.systemDefault())

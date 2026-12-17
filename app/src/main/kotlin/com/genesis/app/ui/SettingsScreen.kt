@@ -254,7 +254,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Text("المهام المجدولة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             if (scheduled.isEmpty()) Text("لا توجد. اكتب مثلاً: بعد ساعة أرسل لأحمد: وصلت", color = Calm.Muted, fontSize = 13.sp)
             scheduled.forEach { t ->
-                ListRow("${Scheduler.describe(t.atMillis)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
+                ListRow("${Scheduler.describe(t)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
             }
         }
 
