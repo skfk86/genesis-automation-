@@ -86,8 +86,10 @@ class Agent(private val appContext: Context) {
     fun aiModel(): AiModel? = model()
 
     /** A note from the agent in the chat (for example an auto-reply it sent). Any thread. */
-    fun log(text: String) {
+    /** A note from work done in the background (auto-reply): shown in the chat and kept in the task history. */
+    fun log(text: String, failed: Boolean = false) {
         main.post { items += ChatItem(nextId++, fromUser = false, text = text, status = Status.DONE) }
+        ActivityLog.add(appContext, ActivityEntry(System.currentTimeMillis(), "الرد التلقائي", (if (failed) Status.FAILED else Status.DONE).name, text))
     }
 
     private fun model(): AiModel? =
@@ -120,6 +122,11 @@ class Agent(private val appContext: Context) {
                 reply.status = Status.FAILED
             } finally {
                 busy = false
+                ActivityLog.add(appContext, ActivityEntry(
+                    at = System.currentTimeMillis(), request = text,
+                    status = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }.name,
+                    result = reply.text, scheduled = scheduled,
+                ))
             }
         }
     }

@@ -52,7 +52,7 @@ import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
@@ -88,6 +88,24 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
                 val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
                 Text(if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة", color = if (ready == 3) Calm.Accent else Calm.Amber, fontSize = 13.sp)
             }
+        }
+
+        // A new version (or an update in progress) goes first, so the chat banner lands right on it.
+        val updateOnTop = com.genesis.app.update.Updater.available != null
+        if (updateOnTop) Card { UpdatePanel() }
+
+        // Task history: one tap from the top of settings.
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Calm.Surface)
+                .border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenHistory).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("سجل المهام", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("كل ما فعلتُه، ومتى، وهل نجح", color = Calm.Muted, fontSize = 13.sp)
+            }
+            Text("←", color = Calm.Accent, fontSize = 18.sp)
         }
 
         SectionLabel("الأذونات")
@@ -173,6 +191,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
                     .putExtra(Intent.EXTRA_TEXT, Engine.exportJson(context))
                 open(context, Intent.createChooser(send, "مشاركة التقرير"))
             }
+            if (!updateOnTop) { Divider(); UpdatePanel() }
             Divider()
             Text("GENESIS · الإصدار ${BuildConfig.VERSION_NAME}", color = Calm.Muted, fontSize = 12.sp)
         }

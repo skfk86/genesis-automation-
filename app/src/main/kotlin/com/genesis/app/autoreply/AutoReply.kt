@@ -164,7 +164,7 @@ object AutoReply {
             val ai = Agent.get(context).aiModel()
             val text = if (ai != null) {
                 runCatching { ai.autoReply(session.owner, title, history, session.style) }
-                    .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}") }
+                    .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}", failed = true) }
                     .getOrNull()?.takeIf { it.isNotBlank() }
             } else null
             val body = text ?: if (session.sent == 0) "${session.owner} مشغول الآن وسيرد عليك قريباً." else return@launch
@@ -177,7 +177,7 @@ object AutoReply {
                 Agent.get(context).log("↩️ رددتُ على $title: «$body»")
                 if (now.sent + 1 >= now.maxReplies) end(context, "وصلتُ للحد الأقصى للردود")
             } else {
-                Agent.get(context).log("لم أستطع الرد على $title من الإشعار.")
+                Agent.get(context).log("لم أستطع الرد على $title من الإشعار.", failed = true)
             }
         }
     }

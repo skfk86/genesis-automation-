@@ -98,6 +98,8 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             ) { MenuGlyph() }
         }
 
+        UpdateBanner(onOpen = onOpenSettings)
+
         if (agent.items.isEmpty()) {
             EmptyState(Modifier.weight(1f))
         } else {

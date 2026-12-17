@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { SETUP, CHAT, SETTINGS }
+private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY }
 
 internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
@@ -79,12 +79,18 @@ private fun AppRoot() {
     val context = LocalContext.current
     val agent = remember { Agent.get(context) }
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
+    // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
+    androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
     when (screen) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
         Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
         Screen.SETTINGS -> {
             BackHandler { screen = Screen.CHAT }
-            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP })
+            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY })
+        }
+        Screen.HISTORY -> {
+            BackHandler { screen = Screen.SETTINGS }
+            HistoryScreen(onBack = { screen = Screen.SETTINGS })
         }
     }
 }

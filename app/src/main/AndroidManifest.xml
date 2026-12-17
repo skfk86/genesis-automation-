@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ hides other apps unless declared; needed to launch the chat apps under test. -->
     <queries>
@@ -85,5 +86,9 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- In-app update: Android's installer reports here (not exported; only our own PendingIntent reaches it). -->
+        <receiver
+            android:name=".update.UpdateResultReceiver"
+            android:exported="false" />
     </application>
 </manifest>
