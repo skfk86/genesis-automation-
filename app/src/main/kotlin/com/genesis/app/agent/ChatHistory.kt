@@ -38,7 +38,7 @@ object ChatHistory {
         val f = File(context.filesDir, FILE)
         if (!f.exists()) return emptyList()
         json.decodeFromString(ser, f.readText()).map { s ->
-            ChatItem(s.id, s.fromUser, s.text, s.status?.let { runCatching { Status.valueOf(it) }.getOrNull() })
+            ChatItem(s.id, s.fromUser, s.text, s.status?.let { runCatching { Status.valueOf(it) }.getOrNull() }, startedAt = s.at)
         }
     }.getOrDefault(emptyList())
 

@@ -71,11 +71,7 @@ fun HistoryScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
+            BackButton(onClick = onBack)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("سجل المهام", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
@@ -158,7 +154,7 @@ private fun EntryCard(e: ActivityEntry, zone: ZoneId) {
         }
         Text(e.request, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = if (open) 6 else 2, overflow = TextOverflow.Ellipsis)
         Text(
-            e.result, color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            com.genesis.extensions.RichText.plain(e.result), color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
             maxLines = if (open) 30 else 2, overflow = TextOverflow.Ellipsis,
         )
     }

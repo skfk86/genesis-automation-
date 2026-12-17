@@ -6,6 +6,7 @@ import kotlinx.serialization.builtins.serializer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -120,7 +121,19 @@ private fun AppRoot() {
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
     // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
     androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
-    when (screen) {
+    // Inner screens slide in from the reading side and back out the same way; the chat fades in.
+    val depth = { sc: Screen -> when (sc) { Screen.SETUP -> 0; Screen.CHAT -> 1; Screen.SETTINGS -> 2; else -> 3 } }
+    androidx.compose.animation.AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            val forward = depth(targetState) > depth(initialState)
+            val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            val fade = androidx.compose.animation.core.tween<Float>(240)
+            (androidx.compose.animation.slideInHorizontally(spec) { w -> if (forward) -w / 4 else w / 4 } + androidx.compose.animation.fadeIn(fade)) togetherWith
+                (androidx.compose.animation.slideOutHorizontally(spec) { w -> if (forward) w / 4 else -w / 4 } + androidx.compose.animation.fadeOut(fade))
+        },
+        label = "screen",
+    ) { shown -> when (shown) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
         Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
         Screen.SETTINGS -> {
@@ -136,5 +149,5 @@ private fun AppRoot() {
             BackHandler { screen = Screen.SETTINGS }
             HistoryScreen(onBack = { screen = Screen.SETTINGS })
         }
-    }
+    } }
 }

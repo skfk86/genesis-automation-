@@ -79,8 +79,11 @@ class StepLine(val label: String, val kind: StepKind = StepKind.ACTION, val deta
 enum class Status { THINKING, WORKING, DONE, NEEDS_YOU, FAILED, STOPPED }
 
 /** One bubble in the conversation with the agent. */
-class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status? = null) {
-    val startedAt: Long = System.currentTimeMillis()
+class ChatItem(
+    val id: Long, val fromUser: Boolean, text: String, status: Status? = null,
+    /** When the bubble was first shown (kept across app restarts by [ChatHistory]). */
+    val startedAt: Long = System.currentTimeMillis(),
+) {
     /** When the work ended (0 while it runs): "فكّر لمدة ٤ ث". */
     var endedAt by mutableStateOf(0L)
     var text by mutableStateOf(text)
@@ -927,6 +930,20 @@ class Agent(private val appContext: Context) {
         }
 
     /** Who the owner is, plus their standing instructions, for every AI request. */
+    /**
+     * The chat before this request, oldest first, from the last [CONTEXT_WINDOW_MS] only (an old
+     * conversation from yesterday should not steer today's request). Unfinished bubbles are skipped.
+     */
+    private fun recentTurns(reply: ChatItem): List<Pair<Boolean, String>> {
+        val end = items.indexOf(reply).let { if (it < 0) items.size else it } - 1 // the request itself is the last user item
+        if (end <= 0) return emptyList()
+        val since = System.currentTimeMillis() - CONTEXT_WINDOW_MS
+        return items.subList(0, end)
+            .filter { it.startedAt >= since }
+            .filter { it.fromUser || (it.status != Status.THINKING && it.status != Status.WORKING) }
+            .map { it.fromUser to it.text.removePrefix("⏰ ") }
+    }
+
     private fun ownerContext(): String = buildString {
         append("The phone's owner is called ${Prefs.ownerName(appContext)}.")
         Prefs.instructions(appContext).takeIf { it.isNotBlank() }?.let {
@@ -982,6 +999,8 @@ class Agent(private val appContext: Context) {
         val loop = ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
         val skills = ExtensionStore.activeSkills(appContext)
         var context = ownerContext()
+        // The chat so far, so "رد لها" knows who "her" is and "كلام فقط" answers the last question.
+        ToolLoop.conversation(recentTurns(reply)).takeIf { it.isNotEmpty() }?.let { context += "\n\n$it" }
         if (plan) {
             // Plan mode: write the plan, show it, and do nothing until the person says go.
             val step = StepLine("أكتب الخطة قبل أي تنفيذ", StepKind.THOUGHT).apply { state = StepState.RUNNING }
@@ -1040,6 +1059,8 @@ class Agent(private val appContext: Context) {
             needsApproval = false,
             source = ToolLoop.BUILT_IN,
         )
+        /** Chat lines older than this do not reach the model as context. */
+        private const val CONTEXT_WINDOW_MS = 3 * 60 * 60 * 1000L
         private val FILE_TO = Regex("^(?:أرسل|ارسل|ابعث|ابعت|رسل|send)\\S*\\s+(?:(?:ها|ه|هذه|هذا|الصورة|الصوره|الملف|ده|دي|it|this)\\s+)?(?:إلى\\s+|الى\\s+|لـ\\s*|ل|to\\s+)(.+?)(?:\\s*[:：]\\s*(.+))?$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         private val MEMORY = Regex("^(?:تذكّر|تذكر|احفظ في ذاكرتك|خلي في بالك|خلّي في بالك)(?:\\s+|\\s*[:،,]\\s*)(?:(?:أن|ان|إن)\\s+)?(.{3,300})$", RegexOption.DOT_MATCHES_ALL)
         private val GREETING = Regex("^(?:مرحبا|مرحب|مرحباً|مرحبًا|سلام عليكم|كيفك|كيف الحال|ازيك|إزيك|كيفنك|صباح النور|مساء النور|السلام عليكم.*|سلام|هلا|هلا والله|أهلا|اهلا|أهلاً|هاي|صباح الخير|مساء الخير|hi|hello|hey)[!.؟?\\s]*$", RegexOption.IGNORE_CASE)
