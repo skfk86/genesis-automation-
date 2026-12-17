@@ -75,7 +75,11 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             }
         }
         Text(chosen.note, color = Calm.Muted, fontSize = 13.sp)
-        active?.let { Text("المفعّل الآن: ${it.label} (المفتاح محفوظ ومشفّر)", color = Calm.Accent, fontSize = 13.sp) }
+        active?.let {
+            if (store.state(it.secret) == SecretStore.State.UNREADABLE)
+                Text("مفتاح ${it.label} محفوظ لكن تعذّر فك تشفيره. احذفه وأدخله مرة أخرى.", color = Calm.Danger, fontSize = 13.sp)
+            else Text("المفعّل الآن: ${it.label} (المفتاح محفوظ ومشفّر)", color = Calm.Accent, fontSize = 13.sp)
+        }
         Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(18.dp)).padding(16.dp)) {
             if (key.isEmpty()) Text("الصق مفتاح ${chosen.label} هنا", color = Calm.Muted, fontSize = 14.sp)
             BasicTextField(

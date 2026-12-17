@@ -118,6 +118,12 @@ class Agent(private val appContext: Context) {
         ActivityLog.add(appContext, ActivityEntry(System.currentTimeMillis(), "الرد التلقائي", (if (failed) Status.FAILED else Status.DONE).name, text))
     }
 
+    /** A saved AI key that can no longer be decrypted: say so plainly instead of "add a key". */
+    private fun keyProblem(): String? =
+        listOf(SecretStore.GROQ_KEY to "Groq", SecretStore.CLAUDE_KEY to "Claude")
+            .firstOrNull { secrets.state(it.first) == SecretStore.State.UNREADABLE }
+            ?.let { "مفتاح ${it.second} محفوظ لكن الهاتف لم يعد يستطيع فك تشفيره (يحدث أحياناً بعد إعادة تثبيت التطبيق أو تغيير قفل الشاشة). احذفه وأدخله مرة أخرى من الإعدادات ← الذكاء الاصطناعي." }
+
     private fun model(): AiModel? =
         secrets.get(SecretStore.GROQ_KEY)?.let { GroqModel(it) }
             ?: secrets.get(SecretStore.CLAUDE_KEY)?.let { ClaudeModel(it) }
@@ -222,7 +228,7 @@ class Agent(private val appContext: Context) {
             return
         }
         if (command == AgentCommand.Unknown) {
-            reply.text = (if (model() == null) "لأفهم الطلبات الحرة بأي صيغة أو لهجة (مثل «خش لي الواتساب وشوف آخر رسالة من ميتا») أضف مفتاح Groq المجاني من الإعدادات ← الذكاء الاصطناعي.\n\n" else "") +
+            reply.text = keyProblem() ?: (if (model() == null) "لأفهم الطلبات الحرة بأي صيغة أو لهجة (مثل «خش لي الواتساب وشوف آخر رسالة من ميتا») أضف مفتاح Groq المجاني من الإعدادات ← الذكاء الاصطناعي.\n\n" else "") +
                 "لم أفهم الطلب بشكل مؤكد. جرّب مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأحمد: وصلت\n• افتح واتساب"
             reply.status = Status.NEEDS_YOU
             return
