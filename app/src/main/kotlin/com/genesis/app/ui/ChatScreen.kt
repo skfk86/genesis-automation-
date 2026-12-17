@@ -109,7 +109,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 items(agent.items, key = { it.id }) { item ->
-                    if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) })
+                    if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) }, onStop = { agent.stop() })
                 }
             }
         }
@@ -230,7 +230,7 @@ private fun EmptyState(modifier: Modifier) {
         Text("ماذا تريد أن أفعل؟", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "اكتب أو قل أمراً لواتساب، وسأنفذه وأخبرك بالنتيجة.",
+            "اكتب أو قل ما تريد: رسائل واتساب، ملخص ما فاتك، مهام GitHub والمزيد. وللخطة قبل التنفيذ ابدأ بـ /خطة",
             color = Calm.Muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
@@ -247,7 +247,7 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
-private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit) {
+private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit, onStop: () -> Unit = {}) {
     val working = item.status == Status.WORKING || item.status == Status.THINKING
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Orb(32.dp, active = working)
@@ -255,6 +255,13 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (item.steps.isNotEmpty() || working) ThinkingPanel(item)
             Text(item.text, color = statusColor(item.status), fontSize = 15.sp, lineHeight = 25.sp)
+            if (working && item.approval == null) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                        .clickable(onClick = onStop).padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { contentDescription = "إيقاف المهمة" },
+                ) { Text("■ إيقاف", color = Calm.Danger, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+            }
             item.approval?.let { decide ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(

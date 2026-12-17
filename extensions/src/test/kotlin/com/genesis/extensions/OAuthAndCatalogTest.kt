@@ -116,3 +116,18 @@ class CommandsTest {
         kotlin.test.assertFalse(Commands.validName("a b"))
     }
 }
+
+class CompactTest {
+    @Test fun oldToolOutputIsShortened() {
+        val call = ToolCall("1", "t", kotlinx.serialization.json.JsonObject(emptyMap()))
+        val big = "x".repeat(5_000)
+        val h = mutableListOf<Msg>(Msg.User("a"), Msg.Results(listOf(call to ToolResult(big))), Msg.Results(listOf(call to ToolResult(big))))
+        val model = object : ToolChatModel {
+            override val label = "t"
+            override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int) = ModelTurn("", emptyList())
+        }
+        ToolLoop(model).compact(h)
+        assertTrue((h[1] as Msg.Results).results.single().second.text.length < 1_600)
+        assertEquals(5_000, (h[2] as Msg.Results).results.single().second.text.length)
+    }
+}

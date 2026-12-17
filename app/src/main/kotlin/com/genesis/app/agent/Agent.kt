@@ -103,6 +103,15 @@ class Agent(private val appContext: Context) {
 
     val items = mutableStateListOf<ChatItem>()
     var busy by mutableStateOf(false)
+    /** The person pressed "stop" in the chat: the agent loop ends before its next step. */
+    @Volatile private var stopRequested = false
+    private var current: ChatItem? = null
+
+    /** Stops the running request: refuses a pending approval and ends the loop before its next step. */
+    fun stop() {
+        stopRequested = true
+        current?.approval?.invoke(false)
+    }
         private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -164,10 +173,23 @@ class Agent(private val appContext: Context) {
             return
         }
         if (text.isEmpty()) return
+        // "تذكّر أن …": a fact the agent keeps in its standing instructions (memory, like AGENTS.md).
+        MEMORY.find(text)?.let { m ->
+            val fact = m.groupValues[1].trim()
+            val all = listOf(Prefs.instructions(appContext), "- $fact").filter { it.isNotBlank() }.joinToString("\n")
+            Prefs.setInstructions(appContext, all)
+            items += ChatItem(nextId++, fromUser = true, text = typed)
+            items += ChatItem(nextId++, fromUser = false, status = Status.DONE,
+                text = if (all.length >= 1500) "الذاكرة ممتلئة. احذف بعض التعليمات من الإعدادات ← طريقة عمل الوكيل ثم أعد المحاولة."
+                else "حفظتُ ذلك وسأتذكره في كل طلب: «$fact».\nتجده وتعدّله في الإعدادات ← طريقة عمل الوكيل ← تعليمات دائمة.")
+            return
+        }
         busy = true
+        stopRequested = false
         items += ChatItem(nextId++, fromUser = true, text = if (scheduled) "⏰ $typed" else typed)
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
+        current = reply
         scope.launch {
             try {
                 handle(text, reply, scheduled, plan = planFirst || Prefs.planMode(appContext))
@@ -176,6 +198,7 @@ class Agent(private val appContext: Context) {
                 reply.status = Status.FAILED
             } finally {
                 busy = false
+                current = null
                 reply.endedAt = System.currentTimeMillis()
                 ActivityLog.add(appContext, ActivityEntry(
                     at = System.currentTimeMillis(), request = text,
@@ -766,6 +789,8 @@ class Agent(private val appContext: Context) {
             override fun onStepDone(ok: Boolean) {
                 main.post { reply.steps.lastOrNull()?.state = if (ok) StepState.DONE else StepState.FAILED }
             }
+            override fun stopped(): Boolean = stopRequested
+
             override suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean {
                 val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(300) }
                 reply.approveLabel = "نعم، نفّذ"
@@ -835,7 +860,8 @@ class Agent(private val appContext: Context) {
             needsApproval = false,
             source = ToolLoop.BUILT_IN,
         )
-        private val GREETING = Regex("^(?:مرحبا|مرحباً|مرحبًا|السلام عليكم.*|سلام|هلا|هلا والله|أهلا|اهلا|أهلاً|هاي|صباح الخير|مساء الخير|hi|hello|hey)[!.؟?\\s]*$", RegexOption.IGNORE_CASE)
+        private val MEMORY = Regex("^(?:تذكّر|تذكر|احفظ في ذاكرتك|خلي في بالك|خلّي في بالك)(?:\\s+|\\s*[:،,]\\s*)(?:(?:أن|ان|إن)\\s+)?(.{3,300})$", RegexOption.DOT_MATCHES_ALL)
+        private val GREETING = Regex("^(?:مرحبا|مرحب|مرحباً|مرحبًا|سلام عليكم|كيفك|كيف الحال|ازيك|إزيك|كيفنك|صباح النور|مساء النور|السلام عليكم.*|سلام|هلا|هلا والله|أهلا|اهلا|أهلاً|هاي|صباح الخير|مساء الخير|hi|hello|hey)[!.؟?\\s]*$", RegexOption.IGNORE_CASE)
         @Volatile private var instance: Agent? = null
         fun get(context: Context): Agent = instance ?: synchronized(this) {
             instance ?: Agent(context.applicationContext).also { instance = it }

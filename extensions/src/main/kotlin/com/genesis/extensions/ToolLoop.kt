@@ -51,6 +51,7 @@ class ToolLoop(
         var steps = 0
         while (steps < maxSteps) {
             if (listener.stopped()) return LoopResult("أوقفتُ المهمة.", steps, used, stopped = true)
+            compact(history)
             val turn = model.turn(system, history, chosen.map { it.spec })
             if (turn.calls.isEmpty()) return LoopResult(turn.text.ifBlank { "تم." }, steps, used)
             if (turn.text.isNotBlank()) listener.onThought(turn.text.trim().take(300))
@@ -86,6 +87,23 @@ class ToolLoop(
         history += Msg.User("توقف عن استخدام الأدوات الآن. اكتب للمستخدم باختصار ما تم وما لم يتم.")
         val last = runCatching { model.turn(system, history, emptyList()).text }.getOrNull()
         return LoopResult(last?.takeIf { it.isNotBlank() } ?: "توقفتُ بعد $maxSteps خطوات دون إنهاء المهمة.", steps, used)
+    }
+
+    /**
+     * Keeps the conversation small: tool output older than the latest round is cut to
+     * [OLD_RESULT] characters. Free plans (Groq) limit tokens per minute, and the model only
+     * needs the newest output in full.
+     */
+    internal fun compact(history: MutableList<Msg>) {
+        val lastResults = history.indexOfLast { it is Msg.Results }
+        for (i in history.indices) {
+            val m = history[i]
+            if (m !is Msg.Results || i == lastResults) continue
+            if (m.results.none { it.second.text.length > OLD_RESULT }) continue
+            history[i] = Msg.Results(m.results.map { (call, r) ->
+                call to if (r.text.length > OLD_RESULT) ToolResult(r.text.take(OLD_RESULT) + "\n…(اختُصر)", r.isError) else r
+            })
+        }
     }
 
     /**
@@ -141,6 +159,7 @@ class ToolLoop(
     companion object {
         const val SKILL_TOOL = "load_skill"
         const val BUILT_IN = "GENESIS"
+        const val OLD_RESULT = 1_500
 
         val PLANNER = """
             أنت GENESIS في «وضع الخطة». لا تنفّذ شيئاً الآن.
