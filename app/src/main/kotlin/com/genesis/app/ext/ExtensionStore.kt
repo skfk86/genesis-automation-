@@ -3,7 +3,13 @@ package com.genesis.app.ext
 import android.content.Context
 import android.net.Uri
 import com.genesis.app.security.SecretStore
+import com.genesis.extensions.AuthKind
 import com.genesis.extensions.BoundTool
+import com.genesis.extensions.Catalog
+import com.genesis.extensions.LoopbackReceiver
+import com.genesis.extensions.McpOAuth
+import com.genesis.extensions.OAuthTokens
+import com.genesis.extensions.TokenSource
 import com.genesis.extensions.ConnectorConfig
 import com.genesis.extensions.Connectors
 import com.genesis.extensions.McpClient
@@ -50,10 +56,62 @@ object ExtensionStore {
     fun remove(c: Context, id: String) {
         save(c, connectors(c).filter { it.id != id })
         SecretStore(c).put(keyName(id), null)
+        SecretStore(c).put(oauthName(id), null)
         ConnectorHub.forget(id)
     }
 
     fun key(c: Context, id: String): String? = SecretStore(c).get(keyName(id))
+
+    private fun oauthName(id: String) = "mcp_oauth_$id"
+    fun tokens(c: Context, id: String): OAuthTokens? =
+        SecretStore(c).get(oauthName(id))?.let { runCatching { json.decodeFromString(OAuthTokens.serializer(), it) }.getOrNull() }
+    fun saveTokens(c: Context, id: String, t: OAuthTokens?) =
+        SecretStore(c).put(oauthName(id), t?.let { json.encodeToString(OAuthTokens.serializer(), it) })
+
+    /** The token for a signed-in connector, renewed with its refresh token when it runs out. */
+    fun tokenSource(c: Context, id: String): TokenSource = object : TokenSource {
+        override fun authorization(): String? = tokens(c, id)?.let { "Bearer ${it.accessToken}" }
+        override suspend fun refresh(): Boolean {
+            val t = tokens(c, id) ?: return false
+            val n = runCatching { McpOAuth().refresh(t) }.getOrNull() ?: return false
+            saveTokens(c, id, n)
+            return true
+        }
+    }
+
+    /**
+     * One-tap sign-in: finds the service's sign-in page, opens it in the browser, and waits for
+     * the browser to come back to a one-time address on this phone. [openBrowser] shows the page.
+     */
+    suspend fun signIn(c: Context, config: ConnectorConfig, openBrowser: (String) -> Unit) {
+        val oauth = McpOAuth()
+        val server = oauth.discover(config.url) ?: throw McpException("هذه الخدمة لا تدعم تسجيل الدخول بضغطة.")
+        LoopbackReceiver().use { rx ->
+            val pending = oauth.start(config.url, server, rx.redirectUri)
+            openBrowser(pending.url)
+            val answer = rx.await()
+            answer["error"]?.let { throw McpException(if (it == "access_denied") "ألغيتَ تسجيل الدخول." else "رفضت الخدمة تسجيل الدخول ($it).") }
+            if (answer["state"] != pending.state) throw McpException("رد تسجيل الدخول غير مطابق، فلم أقبله. حاول مرة أخرى.")
+            val tokens = oauth.finish(pending, answer["code"].orEmpty())
+            put(c, config.copy(auth = AuthKind.OAUTH), key = null)
+            saveTokens(c, config.id, tokens)
+        }
+    }
+
+    // ---- Library ----
+
+    /** Library skills already added (their ids). */
+    fun hasSkill(c: Context, name: String) = File(skillDir(c), fileName(name)).exists()
+
+    fun installLibrarySkill(c: Context, id: String): Skill? = Catalog.skill(id)?.let { addSkill(c, it.markdown) }
+
+    /** Turns a skill off without deleting it. */
+    fun skillEnabled(c: Context, name: String) = name !in p(c).getStringSet("skills_off", emptySet()).orEmpty()
+    fun setSkillEnabled(c: Context, name: String, on: Boolean) {
+        val off = p(c).getStringSet("skills_off", emptySet()).orEmpty().toMutableSet()
+        if (on) off -= name else off += name
+        p(c).edit().putStringSet("skills_off", off).apply()
+    }
 
     // ---- Skills ----
 
@@ -72,7 +130,11 @@ object ExtensionStore {
 
     fun removeSkill(c: Context, name: String) {
         File(skillDir(c), fileName(name)).delete()
+        setSkillEnabled(c, name, true)
     }
+
+    /** The skills the agent may use now (added and switched on). */
+    fun activeSkills(c: Context) = skills(c).filter { skillEnabled(c, it.name) }
 
     private fun fileName(name: String) = name.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").take(60) + ".md"
 
@@ -103,7 +165,7 @@ object ExtensionStore {
     }
 
     /** True when the agent loop has something beyond the phone's own commands. */
-    fun active(c: Context) = connectors(c).any { it.enabled } || skillDir(c).listFiles { f -> f.extension == "md" }.orEmpty().isNotEmpty()
+    fun active(c: Context) = connectors(c).any { it.enabled } || activeSkills(c).isNotEmpty()
 }
 
 /** Live connections to the connectors, with their tool lists cached for a few minutes. */
@@ -115,7 +177,14 @@ object ConnectorHub {
     @Synchronized fun forget(id: String) { live.remove(id) }
 
     @Synchronized private fun client(c: Context, config: ConnectorConfig): Live =
-        live.getOrPut(config.id) { Live(McpClient(config.url, Connectors.authHeaders(ExtensionStore.key(c, config.id))), null, 0) }
+        live.getOrPut(config.id) {
+            val client = when (config.auth) {
+                AuthKind.OAUTH -> McpClient(config.url, auth = ExtensionStore.tokenSource(c, config.id))
+                AuthKind.KEY -> McpClient(config.url, Connectors.authHeaders(ExtensionStore.key(c, config.id)))
+                AuthKind.NONE -> McpClient(config.url)
+            }
+            Live(client, null, 0)
+        }
 
     /** Connects and lists the tools (used by the "test" button and by the agent). */
     suspend fun tools(c: Context, config: ConnectorConfig, fresh: Boolean = false): List<McpTool> {

@@ -80,12 +80,17 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Shows the curtain for the whole task. Touches on the curtain are absorbed (they cannot
      * disturb WhatsApp); the stop button and the volume-down key stop the task at once.
      */
-    suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط", autoApprove: Boolean = false) = withContext(Dispatchers.Main) {
+    suspend fun beginTask(
+        title: String = "أعمل على هاتفك",
+        autoApprove: Boolean = false,
+        goal: String? = null,
+        steps: List<String> = emptyList(),
+    ) = withContext(Dispatchers.Main) {
         stopSignal.reset()
         this@GenesisAccessibilityService.autoApprove = autoApprove
         curtainCheck = "unchecked"
         taskActive = true
-        overlays.showCurtain(title) { stopSignal.stop("stop button") }
+        overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
     }
 
     /** Called from any thread with the step that is starting. */

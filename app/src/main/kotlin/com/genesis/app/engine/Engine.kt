@@ -83,6 +83,8 @@ object Engine {
         beforeHide: suspend (RunReport) -> Unit = {},
         /** Runs once the curtain is up, before the first step (e.g. open Gmail's reply screen from its notification). */
         prelude: suspend () -> Unit = {},
+        /** What the person asked, shown on the curtain. */
+        goal: String? = null,
         onProgress: (StepProgress) -> Unit = {},
     ): RunReport {
         val service = GenesisAccessibilityService.instance
@@ -91,7 +93,7 @@ object Engine {
             RunReport(task.id, task.name, "none", now, now, RunResult.FAILED,
                 "خدمة إمكانية الوصول غير مفعّلة", emptyList(), emptyList())
         } else {
-            service.beginTask(autoApprove = autoApprove)
+            service.beginTask(autoApprove = autoApprove, goal = goal, steps = task.steps.map { it.label })
             try {
                 runCatching { prelude() }
                 withContext(Dispatchers.Default) {

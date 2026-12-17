@@ -1,0 +1,103 @@
+package com.genesis.extensions
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import java.net.HttpURLConnection
+import java.net.URI
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** A fake service with MCP auth: protected-resource metadata, auth-server metadata, registration and tokens. */
+private class FakeAuthServer : HttpTransport {
+    val seen = mutableListOf<String>()
+    var lastForm = ""
+    override fun send(method: String, url: String, headers: Map<String, String>, body: String?): HttpResponse {
+        seen += "$method $url"
+        fun ok(b: String) = HttpResponse(200, mapOf("content-type" to "application/json"), b.reader().buffered())
+        return when {
+            url == "https://mcp.example.com/mcp" && method == "POST" ->
+                HttpResponse(401, mapOf("www-authenticate" to "Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource/mcp\""), "".reader().buffered())
+            url == "https://mcp.example.com/.well-known/oauth-protected-resource/mcp" ->
+                ok("""{"resource":"https://mcp.example.com/mcp","authorization_servers":["https://auth.example.com"],"scopes_supported":["read","write"]}""")
+            url == "https://auth.example.com/.well-known/oauth-authorization-server" ->
+                ok("""{"authorization_endpoint":"https://auth.example.com/authorize","token_endpoint":"https://auth.example.com/token","registration_endpoint":"https://auth.example.com/register"}""")
+            url == "https://auth.example.com/register" -> { assertTrue("\"token_endpoint_auth_method\":\"none\"" in body!!); ok("""{"client_id":"cid-1"}""") }
+            url == "https://auth.example.com/token" -> {
+                lastForm = body!!
+                if ("grant_type=refresh_token" in body) ok("""{"access_token":"at-2","expires_in":3600}""")
+                else ok("""{"access_token":"at-1","refresh_token":"rt-1","expires_in":60}""")
+            }
+            else -> HttpResponse(404, emptyMap(), "".reader().buffered())
+        }
+    }
+}
+
+class OAuthAndCatalogTest {
+
+    @Test fun signInFlow() = runTest {
+        val server = FakeAuthServer()
+        val oauth = McpOAuth(server)
+        val auth = assertNotNull(oauth.discover("https://mcp.example.com/mcp"))
+        assertEquals("https://auth.example.com/token", auth.tokenEndpoint)
+        assertEquals(listOf("read", "write"), auth.scopes)
+        val p = oauth.start("https://mcp.example.com/mcp", auth, "http://127.0.0.1:5555/callback")
+        val q = LoopbackReceiver.parseQuery(URI(p.url).rawQuery)
+        assertEquals("cid-1", q["client_id"]); assertEquals("S256", q["code_challenge_method"])
+        assertEquals(McpOAuth.challenge(p.verifier), q["code_challenge"]); assertEquals("https://mcp.example.com/mcp", q["resource"])
+        assertEquals("read write", q["scope"])
+        val t = oauth.finish(p, "the-code", now = 1_000)
+        assertEquals("at-1", t.accessToken); assertEquals(61_000, t.expiresAt)
+        assertTrue("code_verifier=" in server.lastForm)
+        val r = assertNotNull(oauth.refresh(t, now = 0))
+        assertEquals("at-2", r.accessToken); assertEquals("rt-1", r.refreshToken)
+    }
+
+    @Test fun loopbackReceivesTheCode() = runTest {
+        val rx = LoopbackReceiver()
+        rx.use {
+            val got = async(Dispatchers.IO) { rx.await(10_000) }
+            val code = withContext(Dispatchers.IO) {
+                (URI(rx.redirectUri + "?code=abc%20d&state=s1").toURL().openConnection() as HttpURLConnection).run {
+                    val c = responseCode; inputStream.close(); c
+                }
+            }
+            assertEquals(200, code)
+            assertEquals(mapOf("code" to "abc d", "state" to "s1"), got.await())
+        }
+    }
+
+    @Test fun clientRefreshesTokenOn401() = runTest {
+        var token = "old"
+        val transport = HttpTransport { _, _, headers, body ->
+            val m = Regex("\"method\":\"([^\"]+)\"").find(body!!)!!.groupValues[1]
+            val id = Regex("\"id\":(\\d+)").find(body)?.groupValues?.get(1)
+            if (headers["Authorization"] != "Bearer new") HttpResponse(401, emptyMap(), "".reader().buffered())
+            else if (id == null) HttpResponse(202, emptyMap(), "".reader().buffered())
+            else HttpResponse(200, mapOf("content-type" to "application/json"),
+                (if (m == "initialize") """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":"x"}}""" else """{"jsonrpc":"2.0","id":$id,"result":{"tools":[]}}""").reader().buffered())
+        }
+        val client = McpClient("https://x/mcp", http = transport, auth = object : TokenSource {
+            override fun authorization() = "Bearer $token"
+            override suspend fun refresh(): Boolean { token = "new"; return true }
+        })
+        assertEquals(emptyList(), client.listTools())
+    }
+
+    @Test fun catalogIsConsistent() {
+        Catalog.skills.forEach { e ->
+            val s = Skills.parse(e.markdown)
+            assertEquals(e.id, s.name)
+            assertTrue(s.description.length > 40)
+        }
+        Catalog.bundles.forEach { b ->
+            b.connectors.forEach { assertNotNull(Catalog.connector(it), it) }
+            b.skills.forEach { assertNotNull(Catalog.skill(it), it) }
+        }
+        assertEquals(Catalog.connectors.size, Catalog.connectors.map { it.id }.toSet().size)
+        assertTrue(Catalog.connectors.all { it.url.startsWith("https://") && it.auth.isNotEmpty() })
+    }
+}

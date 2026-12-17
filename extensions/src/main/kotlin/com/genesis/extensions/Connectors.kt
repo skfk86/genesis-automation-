@@ -8,35 +8,14 @@ data class ConnectorConfig(
     val id: String,
     val label: String,
     val url: String,
-    /** Which preset it came from ("github"), or null for a server the person typed in. */
+    /** Which library entry it came from ("github"), or null for a server the person typed in. */
     val preset: String? = null,
     val enabled: Boolean = true,
     /** Run this connector's writing tools without asking. Off by default. */
     val autoApprove: Boolean = false,
+    /** How it signs in: no account, a pasted key, or one-tap sign-in. */
+    val auth: AuthKind = AuthKind.KEY,
 )
-
-/** Ready connectors: the person only pastes a key. */
-enum class ConnectorPreset(
-    val id: String,
-    val label: String,
-    val url: String,
-    val keyLabel: String,
-    val keyUrl: String,
-    val about: String,
-) {
-    GITHUB(
-        id = "github",
-        label = "GitHub",
-        // GitHub's official remote MCP server; the default toolsets (repositories, issues, pull requests, users).
-        url = "https://api.githubcopilot.com/mcp/",
-        keyLabel = "مفتاح وصول شخصي (Personal Access Token)",
-        keyUrl = "https://github.com/settings/personal-access-tokens/new",
-        about = "المستودعات، الـ Issues، طلبات الدمج (Pull Requests)، والبحث في الكود",
-    ),
-    ;
-
-    companion object { fun byId(id: String?) = entries.firstOrNull { it.id == id } }
-}
 
 object Connectors {
     /** The connector's tools, named so they are unique across connectors. */

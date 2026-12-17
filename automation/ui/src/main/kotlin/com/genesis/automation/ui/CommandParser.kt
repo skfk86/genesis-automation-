@@ -161,7 +161,7 @@ object CommandParser {
     }
 
     private fun readChat(t: String): AgentCommand? {
-        val ar = Regex("^(?:اقرأ|اقرا|إقرأ|افتح|إفتح|لخص|لخّص|ما\\s+(?:هي\\s+)?آخر|شوف|اعرض)\\s+(?:لي\\s+)?(?:آخر\\s+)?(?:محادثة|محادثه|رسائل|دردشة|دردشه|شات)\\s+(?:مع\\s+|من\\s+)?(.+)$")
+        val ar = Regex("^(?:اقرأ|اقرا|إقرأ|افتح|إفتح|لخص|لخّص|ما\\s+(?:هي\\s+)?آخر|شوف|شوفي|اعرض|خش|ادخل|أدخل)\\s+(?:لي\\s+)?(?:على\\s+)?(?:آخر\\s+|اخر\\s+)?(?:محادثة|محادثه|رسائل|رسايل|الرسائل|دردشة|دردشه|شات)\\s+(?:مع\\s+|من\\s+)?(.+)$")
         val en = Regex("^(?:read|open|summari[sz]e|show)\\s+(?:my\\s+|the\\s+)?(?:last\\s+)?(?:chat|messages|conversation)\\s+(?:with|from)\\s+(.+)$", RegexOption.IGNORE_CASE)
         val m = ar.find(t) ?: en.find(t) ?: return null
         val contact = stripApp(m.groupValues[1]).trim()

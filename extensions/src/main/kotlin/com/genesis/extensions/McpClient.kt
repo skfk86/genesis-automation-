@@ -43,6 +43,8 @@ class McpClient(
     val url: String,
     private val headers: Map<String, String> = emptyMap(),
     private val http: HttpTransport = UrlConnectionTransport(),
+    /** Signed-in connectors: the token, renewed after a 401. */
+    private val auth: TokenSource? = null,
 ) {
     private val lock = Mutex()
     private var sessionId: String? = null
@@ -93,6 +95,7 @@ class McpClient(
 
     private fun requestHeaders(): Map<String, String> = buildMap {
         putAll(headers)
+        auth?.authorization()?.let { put("Authorization", it) }
         put("Content-Type", "application/json")
         put("Accept", "application/json, text/event-stream")
         sessionId?.let { put("Mcp-Session-Id", it) }
@@ -126,6 +129,10 @@ class McpClient(
                 ensureConnected()
                 return request(method, params, retried = true)
             }
+            if (r.code == 401 && auth != null && !retried && auth.refresh()) {
+                return request(method, params, initializing, retried = true)
+            }
+            if (r.code == 401 && auth != null) throw McpException("انتهى تسجيل الدخول لهذا الموصل. اضغط «تسجيل الدخول» مرة أخرى.")
             if (r.code !in 200..299) throw McpException(httpError(r.code, runCatching { r.text() }.getOrDefault("")))
             val message = withContext(Dispatchers.IO) {
                 if (r.contentType.startsWith("text/event-stream")) readStream(r, id) else parse(r.text())

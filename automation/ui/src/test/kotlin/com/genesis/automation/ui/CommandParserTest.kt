@@ -104,4 +104,10 @@ class CommandParserTest {
         val normal = CommandParser.parse("أرسل لأحمد: مرة أخرى سأتأخر")
         assertEquals(normal, Followups.resolve(normal, "سناء", "مرحبا"))
     }
+
+    @Test
+    fun sudaneseRead() {
+        assertEquals(AgentCommand.ReadChat("ميتا"), CommandParser.parse("شوف لي اخر رسائل ميتا"))
+        assertEquals(AgentCommand.ReadChat("أحمد"), CommandParser.parse("خش لي محادثة أحمد"))
+    }
 }

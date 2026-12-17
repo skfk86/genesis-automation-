@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.sp
 import com.genesis.app.agent.Agent
 import com.genesis.app.agent.ChatItem
 import com.genesis.app.agent.Status
-import com.genesis.app.agent.StepState
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 import android.content.Intent
@@ -249,48 +248,19 @@ private fun UserBubble(text: String) {
 
 @Composable
 private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit) {
-    var showSteps by remember { mutableStateOf(false) }
     val working = item.status == Status.WORKING || item.status == Status.THINKING
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Orb(32.dp, active = working)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (item.steps.isNotEmpty() || working) ThinkingPanel(item)
             Text(item.text, color = statusColor(item.status), fontSize = 15.sp, lineHeight = 25.sp)
-            if (item.status == Status.WORKING) {
-                Box(Modifier.width(200.dp).height(3.dp).background(Calm.Border, RoundedCornerShape(2.dp))) {
-                    Box(Modifier.fillMaxWidth(item.progress.coerceIn(0.05f, 1f)).height(3.dp).background(Calm.Accent, RoundedCornerShape(2.dp)))
-                }
-            }
-            if (item.steps.isNotEmpty()) {
-                Text(
-                    if (showSteps) "إخفاء الخطوات" else "عرض الخطوات",
-                    color = Calm.Accent, fontSize = 13.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showSteps = !showSteps }.padding(vertical = 8.dp),
-                )
-                if (showSteps) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item.steps.forEach { s ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                val c = when (s.state) {
-                                    StepState.DONE -> Calm.Accent
-                                    StepState.RUNNING -> Calm.Amber
-                                    StepState.FAILED -> Calm.Stop
-                                    StepState.PENDING -> Calm.Border
-                                }
-                                Box(Modifier.size(10.dp).background(c, CircleShape))
-                                Spacer(Modifier.width(10.dp))
-                                Text(s.label, color = if (s.state == StepState.PENDING) Calm.Muted else Calm.Text, fontSize = 13.sp)
-                            }
-                        }
-                    }
-                }
-            }
             item.approval?.let { decide ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent).clickable { decide(true) }
                             .padding(horizontal = 20.dp, vertical = 11.dp),
-                    ) { Text("نعم، أرسل", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                    ) { Text(item.approveLabel, color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                     Box(
                         Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Surface2).clickable { decide(false) }
                             .padding(horizontal = 20.dp, vertical = 11.dp),

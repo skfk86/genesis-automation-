@@ -63,7 +63,10 @@ import kotlinx.serialization.json.putJsonObject
 
 enum class StepState { PENDING, RUNNING, DONE, FAILED }
 
-class StepLine(val label: String) {
+/** THOUGHT: what the agent is thinking; TOOL: a connector or skill; ACTION: a step on the phone. */
+enum class StepKind { THOUGHT, TOOL, ACTION }
+
+class StepLine(val label: String, val kind: StepKind = StepKind.ACTION, val detail: String? = null) {
     var state by mutableStateOf(StepState.PENDING)
 }
 
@@ -71,6 +74,9 @@ enum class Status { THINKING, WORKING, DONE, NEEDS_YOU, FAILED, STOPPED }
 
 /** One bubble in the conversation with the agent. */
 class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status? = null) {
+    val startedAt: Long = System.currentTimeMillis()
+    /** When the work ended (0 while it runs): "فكّر لمدة ٤ ث". */
+    var endedAt by mutableStateOf(0L)
     var text by mutableStateOf(text)
     var status by mutableStateOf(status)
     var progress by mutableStateOf(0f)
@@ -81,6 +87,7 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     var offerNotificationAccess by mutableStateOf(false)
     /** Set while the agent waits for "yes / no" inside the chat (sends from a notification). */
     var approval by mutableStateOf<((Boolean) -> Unit)?>(null)
+    var approveLabel by mutableStateOf("نعم، أرسل")
     /** Tappable answers: (label shown, command sent when tapped). */
     val choices = mutableStateListOf<Pair<String, String>>()
 }
@@ -141,6 +148,7 @@ class Agent(private val appContext: Context) {
                 reply.status = Status.FAILED
             } finally {
                 busy = false
+                reply.endedAt = System.currentTimeMillis()
                 ActivityLog.add(appContext, ActivityEntry(
                     at = System.currentTimeMillis(), request = text,
                     status = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }.name,
@@ -159,7 +167,9 @@ class Agent(private val appContext: Context) {
         if (offline != AgentCommand.Unknown && !guessed) return Understood(offline, sure = true)
         val ai = model() ?: return Understood(offline, sure = false)
         reply.text = "أفهم طلبك بالذكاء الاصطناعي…"
-        return runCatching { ai.understand(text) }.fold(
+        val thinking = StepLine("أحلل طلبك بالذكاء الاصطناعي", StepKind.THOUGHT).apply { state = StepState.RUNNING }
+        reply.steps += thinking
+        return runCatching { ai.understand(text) }.also { r -> thinking.state = if (r.isSuccess) StepState.DONE else StepState.FAILED }.fold(
             onSuccess = { c -> if (c == AgentCommand.Unknown && guessed) Understood(offline, false) else Understood(c, false) },
             onFailure = {
                 val why = (it as? AiException)?.userMessage ?: "تعذّر الاتصال بالذكاء الاصطناعي (${it.javaClass.simpleName})."
@@ -170,8 +180,9 @@ class Agent(private val appContext: Context) {
 
     private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean, tools: Boolean = true) {
         if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply) }
-        // Skills and connectors: anything the offline parser is not sure of goes to the agent loop.
-        if (tools && !GREETING.matches(text) && ExtensionStore.active(appContext) && !offlineSure(text)) {
+        // Anything the offline parser is not sure of goes to the agent loop (it plans with the phone's
+        // own commands, plus any connectors and skills), whenever the person added an AI key.
+        if (tools && !GREETING.matches(text) && !offlineSure(text)) {
             toolModel()?.let { return runWithTools(text, reply, it) }
         }
         val u = understand(text, reply)
@@ -211,7 +222,8 @@ class Agent(private val appContext: Context) {
             return
         }
         if (command == AgentCommand.Unknown) {
-            reply.text = "لم أفهم الطلب بشكل مؤكد. جرّب مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأحمد: وصلت\n• افتح واتساب"
+            reply.text = (if (model() == null) "لأفهم الطلبات الحرة بأي صيغة أو لهجة (مثل «خش لي الواتساب وشوف آخر رسالة من ميتا») أضف مفتاح Groq المجاني من الإعدادات ← الذكاء الاصطناعي.\n\n" else "") +
+                "لم أفهم الطلب بشكل مؤكد. جرّب مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأحمد: وصلت\n• افتح واتساب"
             reply.status = Status.NEEDS_YOU
             return
         }
@@ -348,7 +360,9 @@ class Agent(private val appContext: Context) {
         prelude: suspend () -> Unit = {},
     ): RunReport {
         reply.status = Status.WORKING
-        reply.steps.clear()
+        // Keep the thinking that led here; drop the steps of an earlier attempt.
+        reply.steps.removeAll { it.kind == StepKind.ACTION }
+        val base = reply.steps.size
         pickScreen = null
         task.steps.forEach { reply.steps += StepLine(it.label) }
         val beforeHide: suspend (RunReport) -> Unit = { r ->
@@ -360,13 +374,13 @@ class Agent(private val appContext: Context) {
                 service?.waitForAppOnTop(appContext.packageName)
             }
         }
-        val r = Engine.run(appContext, task, autoApprove, beforeHide, prelude) { p ->
+        val r = Engine.run(appContext, task, autoApprove, beforeHide, prelude, goal = reply.text) { p ->
             main.post {
-                reply.steps.forEachIndexed { i, s -> s.state = if (i < p.index) StepState.DONE else if (i == p.index) StepState.RUNNING else StepState.PENDING }
+                reply.steps.drop(base).forEachIndexed { i, s -> s.state = if (i < p.index) StepState.DONE else if (i == p.index) StepState.RUNNING else StepState.PENDING }
                 reply.progress = p.index.toFloat() / p.total
             }
         }
-        reply.steps.forEachIndexed { i, s ->
+        reply.steps.drop(base).forEachIndexed { i, s ->
             s.state = when {
                 r.result == RunResult.SUCCESS -> StepState.DONE
                 i < r.steps.size - 1 -> StepState.DONE
@@ -686,25 +700,33 @@ class Agent(private val appContext: Context) {
     private suspend fun runWithTools(text: String, reply: ChatItem, ai: ToolChatModel) {
         reply.text = "أجهّز الأدوات…"
         reply.status = Status.WORKING
-        reply.steps.clear()
+        val prep = StepLine("أجهّز الموصلات والمهارات", StepKind.THOUGHT).apply { state = StepState.RUNNING }
+        reply.steps += prep
         val (connectorTools, errors) = ConnectorHub.boundTools(appContext)
+        prep.state = if (errors.isEmpty()) StepState.DONE else StepState.FAILED
         val phone = BoundTool(PHONE_TOOL) phone@{ args ->
             val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (cmd.isEmpty()) return@phone ToolResult("command is empty", isError = true)
             val item = ChatItem(nextId++, fromUser = false, text = "…", status = Status.THINKING)
             main.post { items += item }
             handle(cmd, item, scheduled = false, tools = false)
+            item.endedAt = System.currentTimeMillis()
             ToolResult("${item.status ?: Status.DONE}: ${item.text}", isError = item.status == Status.FAILED)
         }
         val listener = object : LoopListener {
-            override fun onStep(label: String) {
-                main.post { reply.steps += StepLine(label).apply { state = StepState.RUNNING }; reply.text = "$label…" }
+            override fun onStep(label: String, tool: ToolSpec?) {
+                val kind = if (tool == null || tool.source != ToolLoop.BUILT_IN) StepKind.TOOL else StepKind.ACTION
+                main.post { reply.steps += StepLine(label, kind, tool?.source).apply { state = StepState.RUNNING }; reply.text = "$label…" }
+            }
+            override fun onThought(text: String) {
+                main.post { reply.steps += StepLine(text, StepKind.THOUGHT).apply { state = StepState.DONE } }
             }
             override fun onStepDone(ok: Boolean) {
                 main.post { reply.steps.lastOrNull()?.state = if (ok) StepState.DONE else StepState.FAILED }
             }
             override suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean {
                 val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(300) }
+                reply.approveLabel = "نعم، نفّذ"
                 val ok = askInApp(reply, "🔧 ${tool.source}: ${tool.originalName.replace('_', ' ')}\n$details\nهل أنفّذ هذه الخطوة؟")
                 reply.status = Status.WORKING
                 return ok
@@ -712,7 +734,7 @@ class Agent(private val appContext: Context) {
         }
         val result = try {
             ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
-                .run(text, connectorTools + phone, ExtensionStore.skills(appContext), listener, Prefs.ownerName(appContext).let { "The phone's owner is called $it." })
+                .run(text, connectorTools + phone, ExtensionStore.activeSkills(appContext), listener, Prefs.ownerName(appContext).let { "The phone's owner is called $it." })
         } catch (e: ModelException) {
             reply.text = e.userMessage
             reply.status = Status.FAILED
