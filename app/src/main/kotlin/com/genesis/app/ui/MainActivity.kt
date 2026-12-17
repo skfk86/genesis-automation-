@@ -53,6 +53,14 @@ internal object Prefs {
     fun setOwnerName(c: Context, name: String) = p(c).edit().putString("owner_name", name.trim()).apply()
     private val ALIASES = MapSerializer(String.serializer(), String.serializer())
     /** Short names: "أبوي" -> the contact as saved in WhatsApp. */
+    /** The last person (and message) handled, for "أرسل لها مرة أخرى". Stays on the phone. */
+    fun lastContact(c: Context): String? = p(c).getString("last_contact", null)
+    fun lastMessage(c: Context): String? = p(c).getString("last_message", null)
+    fun setLast(c: Context, contact: String, message: String?) {
+        val e = p(c).edit().putString("last_contact", contact.trim())
+        if (message != null) e.putString("last_message", message)
+        e.apply()
+    }
     fun aliases(c: Context): Map<String, String> = runCatching {
         kotlinx.serialization.json.Json.decodeFromString(ALIASES, p(c).getString("aliases", null) ?: "{}")
     }.getOrDefault(emptyMap())

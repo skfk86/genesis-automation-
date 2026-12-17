@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Android 11+ hides other apps unless declared; needed to launch the chat apps under test. -->
     <queries>
@@ -17,6 +18,9 @@
         <package android:name="com.android.settings" />
         <package android:name="com.google.android.gm" />
         <!-- App names for "ماذا فاتني؟" (Telegram, Messenger, email apps…): launchable apps only. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -36,6 +36,7 @@ import com.genesis.automation.ui.Step
 import com.genesis.automation.ui.UiTask
 import com.genesis.automation.ui.WhatsAppRecipes
 import com.genesis.automation.ui.GmailRecipes
+import com.genesis.automation.ui.Followups
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -149,7 +150,12 @@ class Agent(private val appContext: Context) {
             reply.status = Status.FAILED
             return
         }
-        val command = withAliases(u.command)
+        val command = Followups.resolve(withAliases(u.command), Prefs.lastContact(appContext), Prefs.lastMessage(appContext)) ?: run {
+            reply.text = "لمن تقصد؟ لم أتعامل مع أحد بعد. اكتب الاسم، مثلاً: أرسل لأحمد: مرحبا"
+            reply.status = Status.NEEDS_YOU
+            return
+        }
+        remember(command)
         when (command) {
             is AgentCommand.SaveAlias -> {
                 Prefs.saveAlias(appContext, command.short, command.full)
@@ -160,6 +166,7 @@ class Agent(private val appContext: Context) {
             AgentCommand.Missed -> return missed(reply)
             is AgentCommand.SuggestReplies -> return suggest(command, reply)
             is AgentCommand.ReplyEmail -> return replyEmail(command, reply)
+            is AgentCommand.AutoReplyStyle -> return replyStyle(command, reply)
             else -> Unit
         }
         if (command is AgentCommand.Chat) {
@@ -199,7 +206,7 @@ class Agent(private val appContext: Context) {
             is AgentCommand.ReadChat -> read(command, pkg, reply)
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
             is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.Chat, AgentCommand.Unknown,
-            AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail -> Unit
+            AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle -> Unit
         }
     }
 
@@ -348,6 +355,29 @@ class Agent(private val appContext: Context) {
             RunResult.NEEDS_USER -> Status.NEEDS_YOU
             RunResult.FAILED -> Status.FAILED
         }
+    }
+
+    /** The last person and message, so "أرسل لها مرة أخرى" works next time. */
+    private fun remember(c: AgentCommand) {
+        when (c) {
+            is AgentCommand.SendMessage -> Prefs.setLast(appContext, c.contact, c.message)
+            is AgentCommand.ReadChat -> Prefs.setLast(appContext, c.contact, null)
+            is AgentCommand.AutoReply -> Prefs.setLast(appContext, c.contact, null)
+            is AgentCommand.SuggestReplies -> Prefs.setLast(appContext, c.contact, null)
+            else -> Unit
+        }
+    }
+
+    private fun replyStyle(c: AgentCommand.AutoReplyStyle, reply: ChatItem) {
+        val s = AutoReply.setStyle(appContext, c.instruction)
+        if (s == null) {
+            reply.text = "لا يوجد رد تلقائي يعمل الآن. ابدأه أولاً، مثلاً: رد على ${Prefs.lastContact(appContext) ?: "أحمد"} لمدة ساعة\nثم أخبرني كيف تريد الرد."
+            reply.status = Status.NEEDS_YOU
+            return
+        }
+        reply.text = "حسناً ✓ من الرسالة القادمة أرد على ${s.matchedName ?: s.contact} بهذا الأسلوب:\n«${c.instruction}»" +
+            if (model() == null) "\n\nتنبيه: هذا يحتاج مفتاح ذكاء اصطناعي (Groq) من الإعدادات، وبدونه أرسل رداً ثابتاً واحداً." else ""
+        reply.status = Status.DONE
     }
 
     /** Applies the user's short names (اختصار: أبوي = الوالد) to every contact in [c]. */
@@ -582,6 +612,7 @@ class Agent(private val appContext: Context) {
             is AgentCommand.SendMany -> "أرسل «${c.message}» إلى ${c.contacts.joinToString("، ")}"
             AgentCommand.Missed -> "ألخص لك الرسائل الجديدة"
             is AgentCommand.ReplyEmail -> "أرد على إيميل ${c.from}: «${c.message}»"
+            is AgentCommand.AutoReplyStyle -> "أغيّر أسلوب الرد التلقائي"
             else -> "أفتح واتساب"
         }
         reply.text = "تمت الجدولة ⏰ $whenText\n$what\n\nيجب أن يكون الهاتف مفتوح القفل وقتها، وإلا أنفّذها فور فتحه. للإلغاء: الإعدادات ← المهام المجدولة."

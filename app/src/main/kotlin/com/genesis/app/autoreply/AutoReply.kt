@@ -35,6 +35,8 @@ data class AutoReplySession(
     val lastHandled: Long = 0,
     /** The name exactly as WhatsApp shows it, once the first message matched. */
     val matchedName: String? = null,
+    /** The owner's own words about how to reply ("بشكل طبيعي وكأنك أنا"), given while it runs. */
+    val style: String? = null,
 )
 
 /**
@@ -86,6 +88,15 @@ object AutoReply {
         // Ask Android to (re)connect our listener in case HyperOS unbound it.
         runCatching { NotificationListenerService.requestRebind(ComponentName(context, GenesisNotificationListener::class.java)) }
         return s
+    }
+
+    /** Changes how the running session talks; null when none is running. */
+    @Synchronized
+    fun setStyle(context: Context, instruction: String): AutoReplySession? {
+        val s = current(context) ?: return null
+        val updated = s.copy(style = listOfNotNull(s.style, instruction.trim()).joinToString("\n").takeLast(600))
+        save(context, updated)
+        return updated
     }
 
     @Synchronized
@@ -152,7 +163,7 @@ object AutoReply {
         scope.launch {
             val ai = Agent.get(context).aiModel()
             val text = if (ai != null) {
-                runCatching { ai.autoReply(session.owner, title, history) }
+                runCatching { ai.autoReply(session.owner, title, history, session.style) }
                     .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}") }
                     .getOrNull()?.takeIf { it.isNotBlank() }
             } else null

@@ -15,6 +15,8 @@ sealed interface AgentCommand {
     /** Answer [contact]'s WhatsApp messages for [minutes] (from the notification, never by navigating). */
     @Serializable data class AutoReply(val contact: String, val minutes: Int) : AgentCommand
     @Serializable data object StopAutoReply : AgentCommand
+    /** "رد لها بشكل طبيعي وكأنك أنا": how the running auto-reply should talk from now on. */
+    @Serializable data class AutoReplyStyle(val instruction: String) : AgentCommand
     /** The same message to a few people (at most [MAX_MANY]), each sent and checked like one send. */
     @Serializable data class SendMany(val contacts: List<String>, val message: String) : AgentCommand
     /** "ماذا فاتني؟": summarise the unread WhatsApp messages from the notifications. */
@@ -59,6 +61,7 @@ object CommandParser {
         email(text)?.let { return it }
         alias(text)?.let { return it }
         suggest(text)?.let { return it }
+        replyStyle(text)?.let { return it }
         autoReply(text)?.let { return it }
         readChat(text)?.let { return it }
         sendArabic(text)?.let { return it }
@@ -88,6 +91,19 @@ object CommandParser {
             ?: Regex("^reply\\s+to\\s+(?:the\\s+)?e-?mail\\s+from\\s+(.+?)\\s*:\\s*(.+)$", RegexOption.IGNORE_CASE).find(t) ?: return null
         val from = m.groupValues[1].trim(); val msg = m.groupValues[2].trim()
         return if (from.isNotEmpty() && msg.isNotEmpty() && from.split(' ').size <= 5) AgentCommand.ReplyEmail(from, msg) else null
+    }
+
+    /**
+     * An instruction about HOW to reply, not a message to send: "رد لها بشكل طبيعي", "تكلم بصفتي أنا",
+     * "خلي الردود بلهجتي". Needs a style word and no ":" (with ":" it is a message).
+     */
+    private fun replyStyle(t: String): AgentCommand? {
+        if (t.contains(':') || t.contains('：')) return null
+        val starts = Regex("^(?:رد|ردي|ردّ|ردود|الردود|خلي|خلّي|اجعل|إجعل|تكلم|تكلّم|اتكلم|كلمه|كلمها|كلّمها|كلّمه|خاطب|جاوب|اكتب|reply|talk|speak)(?:\\s|$)", RegexOption.IGNORE_CASE)
+        val style = Regex("(?:بشكل|بأسلوب|باسلوب|أسلوب|اسلوب|بطريقة|طبيعي|بصفتي|كأنك|كانك|وكأنك|وكانك|بلهجتي|لهجة|بلهجة|رسمي|ودود|مختصر|بدون\\s+رسمية|naturally|as\\s+me|like\\s+me|style|tone)", RegexOption.IGNORE_CASE)
+        if (!starts.containsMatchIn(t) || !style.containsMatchIn(t)) return null
+        if (Regex("(?:لمدة|مدة)\\s").containsMatchIn(t)) return null // "رد على أحمد لمدة ساعة" starts a session
+        return AgentCommand.AutoReplyStyle(t)
     }
 
     private fun alias(t: String): AgentCommand? {

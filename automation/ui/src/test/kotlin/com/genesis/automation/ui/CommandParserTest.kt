@@ -2,6 +2,7 @@ package com.genesis.automation.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class CommandParserTest {
 
@@ -80,5 +81,27 @@ class CommandParserTest {
         assertEquals(AgentCommand.ReplyEmail("أحمد", "شكراً، وصلني"), CommandParser.parse("رد على إيميل أحمد: شكراً، وصلني"))
         assertEquals(AgentCommand.ReplyEmail("الشركة", "تمام"), CommandParser.parse("رد على الايميل من الشركة: تمام"))
         assertEquals(AgentCommand.ReplyEmail("John", "Thanks"), CommandParser.parse("reply to email from John: Thanks"))
+    }
+
+    @Test
+    fun replyStyle() {
+        val t = "رد لها بشكل طبيعي وكانك اي شخص تكلم بصفتي انا"
+        assertEquals(AgentCommand.AutoReplyStyle(t), CommandParser.parse(t))
+        assertEquals(AgentCommand.AutoReplyStyle("خلي الردود بلهجتي"), CommandParser.parse("خلي الردود بلهجتي"))
+        // A message with ":" is still a send, and a timed session is still a session.
+        assertEquals(AgentCommand.AutoReply("أحمد", 60), CommandParser.parse("رد على أحمد لمدة ساعة"))
+        assertTrue(CommandParser.parse("رد على أحمد: بشكل طبيعي") is AgentCommand.SendMessage)
+    }
+
+    @Test
+    fun followups() {
+        val again = CommandParser.parse("ارسل لها مرة أخرى")
+        assertEquals(send("سناء القاسم", "مرحبا").copy(guessed = false),
+            (Followups.resolve(again, "سناء القاسم", "مرحبا") as AgentCommand.SendMessage).copy(guessed = false))
+        val toHer = Followups.resolve(CommandParser.parse("أرسل لها: وصلت"), "سناء القاسم", "مرحبا") as AgentCommand.SendMessage
+        assertEquals("سناء القاسم", toHer.contact); assertEquals("وصلت", toHer.message)
+        assertEquals(null, Followups.resolve(again, null, null))
+        val normal = CommandParser.parse("أرسل لأحمد: مرة أخرى سأتأخر")
+        assertEquals(normal, Followups.resolve(normal, "سناء", "مرحبا"))
     }
 }

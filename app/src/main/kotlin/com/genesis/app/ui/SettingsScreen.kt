@@ -1,25 +1,44 @@
 package com.genesis.app.ui
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,76 +46,100 @@ import com.genesis.app.BuildConfig
 import com.genesis.app.agent.Scheduler
 import com.genesis.app.autoreply.AutoReply
 import com.genesis.app.contacts.ContactsLookup
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import com.genesis.app.engine.Engine
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
+import kotlinx.coroutines.delay
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
-    val serviceOn = GenesisAccessibilityService.instance != null
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("الإعدادات", color = Calm.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-        Row2("خدمة تسهيل الاستخدام", if (serviceOn) "مفعّلة" else "غير مفعّلة", "الإعداد") { onOpenSetup() }
-        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("الذكاء الاصطناعي", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)", color = Calm.Muted, fontSize = 13.sp)
+    // Permissions can change in Android's own screens: refresh while this page is open.
+    var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
+    var notifOn by remember { mutableStateOf(AutoReply.hasAccess(context)) }
+    var contactsOn by remember { mutableStateOf(ContactsLookup.hasAccess(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            serviceOn = GenesisAccessibilityService.instance != null
+            notifOn = AutoReply.hasAccess(context)
+            contactsOn = ContactsLookup.hasAccess(context)
+            delay(1_500)
+        }
+    }
+    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactsOn = it }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Header
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
+                    .semantics { contentDescription = "رجوع" },
+                contentAlignment = Alignment.Center,
+            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("الإعدادات", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
+                Text(if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة", color = if (ready == 3) Calm.Accent else Calm.Amber, fontSize = 13.sp)
+            }
+        }
+
+        SectionLabel("الأذونات")
+        Card {
+            PermissionRow("خدمة تسهيل الاستخدام", "لأعمل داخل واتساب وGmail تحت الستارة", serviceOn, "تفعيل") { onOpenSetup() }
+            Divider()
+            PermissionRow("الوصول إلى الإشعارات", "للإرسال من الإشعار، «ماذا فاتني؟» والرد التلقائي", notifOn, "تفعيل") {
+                open(context, AutoReply.accessSettings())
+            }
+            Divider()
+            PermissionRow("جهات الاتصال", "لأفتح المحادثة مباشرة بالرقم: أسرع وأدق. تبقى على هاتفك", contactsOn, "السماح") {
+                askContacts.launch(android.Manifest.permission.READ_CONTACTS)
+            }
+        }
+
+        SectionLabel("الذكاء الاصطناعي")
+        Card {
+            StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
             AiKeySection(onChanged = { provider = AiProvider.active(store) })
         }
+
+        SectionLabel("الإرسال")
         var auto by remember { mutableStateOf(Prefs.autoApprove(context)) }
-        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card {
             Text("الموافقة قبل الإرسال", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Choice("اسأل كل مرة (موصى به)", !auto) { auto = false; Prefs.setAutoApprove(context, false) }
-            Choice("أرسل تلقائياً بدون سؤال", auto) { auto = true; Prefs.setAutoApprove(context, true) }
+            Segmented(
+                listOf("اسأل كل مرة", "أرسل تلقائياً"), if (auto) 1 else 0,
+            ) { i -> auto = i == 1; Prefs.setAutoApprove(context, auto) }
             Text(
-                if (auto) "سأرسل بدون سؤال. للأمان: أفتح المحادثة فقط إذا وجدت اسماً واحداً مطابقاً، وأتأكد من اسم المحادثة قبل الكتابة. اكتب الاسم ثم «:» ثم الرسالة لأدق نتيجة. يبقى زر الإيقاف وخفض الصوت فعّالين."
-                else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل».",
-                color = Calm.Muted, fontSize = 13.sp,
+                if (auto) "أرسل بدون سؤال. للأمان: أفتح المحادثة فقط عند تطابق اسم واحد، وأتأكد من اسم المحادثة قبل الكتابة. زر الإيقاف وخفض الصوت يبقيان فعّالين."
+                else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل». (موصى به)",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
             )
         }
-        var contactsOn by remember { mutableStateOf(ContactsLookup.hasAccess(context)) }
-        val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactsOn = it }
-        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("الإرسال السريع", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(
-                if (contactsOn) "مفعّل: أفتح محادثة واتساب مباشرة برقم جهة الاتصال بدل البحث داخل واتساب، فيصبح الإرسال أسرع وأدق."
-                else "اسمح لي بقراءة جهات الاتصال لأفتح المحادثة مباشرة بالرقم بدل البحث (أسرع وأدق). تبقى الأرقام على هاتفك ولا تُرسل لأي مكان.",
-                color = Calm.Muted, fontSize = 13.sp,
-            )
-            if (!contactsOn) Text("السماح", color = Calm.Accent, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable { askContacts.launch(android.Manifest.permission.READ_CONTACTS) }.padding(vertical = 6.dp))
-        }
+
+        SectionLabel("الرد التلقائي")
         var session by remember { mutableStateOf(AutoReply.current(context)) }
         var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
-        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("الرد التلقائي", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(
-                session?.let { "يعمل الآن: ${it.matchedName ?: it.contact} حتى ${Scheduler.describe(it.endMillis)} (${it.sent} من ${it.maxReplies} ردود)" }
-                    ?: "متوقف. اكتب في المحادثة مثلاً: رد على أحمد لمدة ساعة",
-                color = Calm.Muted, fontSize = 13.sp,
-            )
-            session?.let {
-                Text("إيقاف الآن", color = Calm.Danger, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable { AutoReply.stop(context); session = null }.padding(vertical = 6.dp))
+        Card {
+            val s = session
+            if (s != null) {
+                StatusChip(true, "يعمل: ${s.matchedName ?: s.contact} حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies}")
+                s.style?.let { Text("الأسلوب: «$it»", color = Calm.Muted, fontSize = 13.sp) }
+                Pill("إيقاف الآن", danger = true) { AutoReply.stop(context); session = null }
+            } else {
+                StatusChip(false, "متوقف", neutral = true)
+                Text("اكتب في المحادثة مثلاً: رد على أحمد لمدة ساعة\nثم: رد له بشكل طبيعي وكأنك أنا", color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp)
             }
-            val access = AutoReply.hasAccess(context)
-            Text(if (access) "الوصول إلى الإشعارات: مفعّل" else "الوصول إلى الإشعارات: غير مفعّل (مطلوب للرد التلقائي)", color = Calm.Muted, fontSize = 13.sp)
-            if (!access) Text("تفعيل", color = Calm.Accent, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable { open(context, AutoReply.accessSettings()) }.padding(vertical = 6.dp))
-            Text("اسمك في الردود (مثلاً: «علوش مشغول الآن…»)", color = Calm.Muted, fontSize = 13.sp)
-            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(12.dp)) {
-                if (owner.isEmpty()) Text("اكتب اسمك", color = Calm.Muted, fontSize = 14.sp)
+            Divider()
+            Text("اسمك في الردود", color = Calm.Text, fontSize = 14.sp)
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (owner.isEmpty()) Text("مثلاً: علوش", color = Calm.Muted, fontSize = 14.sp)
                 BasicTextField(
                     value = owner, onValueChange = { owner = it.take(30); Prefs.setOwnerName(context, owner) }, singleLine = true,
                     textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
@@ -104,51 +147,115 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
                 )
             }
         }
+
+        SectionLabel("الأسماء المختصرة والمهام")
         var aliases by remember { mutableStateOf(Prefs.aliases(context)) }
-        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("الأسماء المختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            if (aliases.isEmpty()) Text("لا توجد. اكتب في المحادثة مثلاً: اختصار: أبوي = الوالد الغالي", color = Calm.Muted, fontSize = 13.sp)
-            aliases.forEach { (short, full) ->
-                Text("«$short» ← $full", color = Calm.Text, fontSize = 13.sp)
-                Text("حذف", color = Calm.Danger, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable { Prefs.removeAlias(context, short); aliases = Prefs.aliases(context) }.padding(vertical = 4.dp))
-            }
-        }
         var scheduled by remember { mutableStateOf(Scheduler.all(context)) }
-        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card {
+            Text("الأسماء المختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (aliases.isEmpty()) Text("لا توجد. اكتب مثلاً: اختصار: أبوي = الوالد الغالي", color = Calm.Muted, fontSize = 13.sp)
+            aliases.forEach { (short, full) ->
+                ListRow("«$short» ← $full", "حذف") { Prefs.removeAlias(context, short); aliases = Prefs.aliases(context) }
+            }
+            Divider()
             Text("المهام المجدولة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            if (scheduled.isEmpty()) Text("لا توجد مهام. اكتب مثلاً: بعد ساعة أرسل لأحمد: وصلت", color = Calm.Muted, fontSize = 13.sp)
+            if (scheduled.isEmpty()) Text("لا توجد. اكتب مثلاً: بعد ساعة أرسل لأحمد: وصلت", color = Calm.Muted, fontSize = 13.sp)
             scheduled.forEach { t ->
-                Text("${Scheduler.describe(t.atMillis)}\n${t.command}", color = Calm.Text, fontSize = 13.sp)
-                Text("إلغاء", color = Calm.Danger, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }.padding(vertical = 6.dp))
+                ListRow("${Scheduler.describe(t.atMillis)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
             }
         }
-        Row2("تقرير الأداء", "${Engine.history.size} مهمة. بلا نصوص رسائل، للنتائج والخطوات فقط", "مشاركة") {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, "GENESIS report")
-                .putExtra(Intent.EXTRA_TEXT, Engine.exportJson(context))
-            open(context, Intent.createChooser(send, "مشاركة التقرير"))
+
+        SectionLabel("حول")
+        Card {
+            ListRow("تقرير الأداء\n${Engine.history.size} مهمة. النتائج والخطوات فقط، بلا نصوص رسائل", "مشاركة", danger = false) {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "GENESIS report")
+                    .putExtra(Intent.EXTRA_TEXT, Engine.exportJson(context))
+                open(context, Intent.createChooser(send, "مشاركة التقرير"))
+            }
+            Divider()
+            Text("GENESIS · الإصدار ${BuildConfig.VERSION_NAME}", color = Calm.Muted, fontSize = 12.sp)
         }
-        Text("الإصدار ${BuildConfig.VERSION_NAME}", color = Calm.Muted, fontSize = 12.sp)
-        Secondary("رجوع", onBack)
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        (if (selected) "◉  " else "○  ") + label,
-        color = if (selected) Calm.Accent else Calm.Text, fontSize = 14.sp,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+private fun SectionLabel(text: String) {
+    Text(text, color = Calm.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
+}
+
+@Composable
+private fun Card(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(20.dp)).border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
     )
 }
 
 @Composable
-private fun Row2(title: String, value: String, action: String, onAction: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Text(value, color = Calm.Muted, fontSize = 13.sp)
-        Text(action, color = Calm.Accent, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(vertical = 8.dp))
+private fun Divider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Calm.Border.copy(alpha = 0.6f)))
+}
+
+@Composable
+private fun Dot(color: Color) {
+    Box(Modifier.size(9.dp).background(color, CircleShape))
+}
+
+@Composable
+private fun StatusChip(on: Boolean, text: String, neutral: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Dot(if (on) Calm.Online else if (neutral) Calm.Muted else Calm.Amber)
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = Calm.Text.copy(alpha = 0.9f), fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun PermissionRow(title: String, why: String, on: Boolean, action: String, onAction: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Dot(if (on) Calm.Online else Calm.Amber)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(why, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        if (on) Text("مفعّل", color = Calm.Accent, fontSize = 13.sp) else Pill(action, onClick = onAction)
+    }
+}
+
+@Composable
+private fun ListRow(text: String, action: String, danger: Boolean = true, onAction: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(text, color = Calm.Text, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Pill(action, danger = danger, onClick = onAction)
+    }
+}
+
+@Composable
+private fun Pill(label: String, danger: Boolean = false, onClick: () -> Unit) {
+    val color = if (danger) Calm.Danger else Calm.Accent
+    Box(
+        Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
+    ) { Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+}
+
+@Composable
+private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(4.dp)) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) Calm.Accent else Color.Transparent)
+                    .clickable { onSelect(i) }.padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = if (on) Calm.OnAccent else Calm.Text, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal) }
+        }
     }
 }
