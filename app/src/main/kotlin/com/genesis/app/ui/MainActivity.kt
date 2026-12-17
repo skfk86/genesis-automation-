@@ -46,6 +46,9 @@ internal object Prefs {
     /** Send without the approval card (only for clear offline commands). Off by default. */
     fun autoApprove(c: Context) = p(c).getBoolean("auto_approve", false)
     fun setAutoApprove(c: Context, on: Boolean) = p(c).edit().putBoolean("auto_approve", on).apply()
+    /** How auto-replies name the phone's owner ("علوش مشغول الآن…"). */
+    fun ownerName(c: Context) = p(c).getString("owner_name", null)?.takeIf { it.isNotBlank() } ?: "صاحب الرقم"
+    fun setOwnerName(c: Context, name: String) = p(c).edit().putString("owner_name", name.trim()).apply()
 }
 
 @Composable

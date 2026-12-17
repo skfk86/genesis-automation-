@@ -46,4 +46,17 @@ class CommandParserTest {
         assertEquals(AgentCommand.SendMessage("Sara", "see you soon", guessed = true), CommandParser.parse("text Sara see you soon"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لأحمد"))
     }
+
+    @Test
+    fun autoReply() {
+        assertEquals(AgentCommand.AutoReply("أحمد", 60), CommandParser.parse("رد على أحمد لمدة ساعة"))
+        assertEquals(AgentCommand.AutoReply("أحمد علي", 120), CommandParser.parse("رد على أحمد علي ساعتين"))
+        assertEquals(AgentCommand.AutoReply("أبوي", 30), CommandParser.parse("رد تلقائي على أبوي لمدة 30 دقيقة"))
+        assertEquals(AgentCommand.AutoReply("أمي", 60), CommandParser.parse("رد على أمي"))
+        assertEquals(AgentCommand.AutoReply("Ahmed", 90), CommandParser.parse("auto reply to Ahmed for 90 minutes"))
+        assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("أوقف الرد التلقائي"))
+        assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("stop auto reply"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("رد على أحمد لمدة شهر"))
+        assertEquals(AgentCommand.SendMessage("أحمد", "تمام، أشوفك بكرة"), CommandParser.parse("رد على أحمد: تمام، أشوفك بكرة"))
+    }
 }

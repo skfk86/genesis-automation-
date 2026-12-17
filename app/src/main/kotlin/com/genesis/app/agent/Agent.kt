@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.genesis.app.ai.AiModel
+import com.genesis.app.autoreply.AutoReply
 import com.genesis.app.ai.AiException
 import com.genesis.app.ai.ClaudeModel
 import com.genesis.app.ai.GroqModel
@@ -51,6 +52,8 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     val steps = mutableStateListOf<StepLine>()
     /** Offer a shortcut to the setup screen (for example when the accessibility service is off). */
     var offerSetup by mutableStateOf(false)
+    /** Offer a shortcut to Android's "notification access" screen (needed for auto-reply). */
+    var offerNotificationAccess by mutableStateOf(false)
     /** Tappable answers: (label shown, command sent when tapped). */
     val choices = mutableStateListOf<Pair<String, String>>()
 }
@@ -72,6 +75,13 @@ class Agent(private val appContext: Context) {
     private var nextId = 1L
 
     /** The user's AI (BYOK): Groq if its key is saved, else Claude, else none (offline parser only). */
+    fun aiModel(): AiModel? = model()
+
+    /** A note from the agent in the chat (for example an auto-reply it sent). Any thread. */
+    fun log(text: String) {
+        main.post { items += ChatItem(nextId++, fromUser = false, text = text, status = Status.DONE) }
+    }
+
     private fun model(): AiModel? =
         secrets.get(SecretStore.GROQ_KEY)?.let { GroqModel(it) }
             ?: secrets.get(SecretStore.CLAUDE_KEY)?.let { ClaudeModel(it) }
@@ -138,6 +148,7 @@ class Agent(private val appContext: Context) {
             reply.status = Status.NEEDS_YOU
             return
         }
+        if (command is AgentCommand.AutoReply || command == AgentCommand.StopAutoReply) return autoReply(command, reply)
         val pkg = whatsAppPackage()
         if (pkg == null) {
             reply.text = "واتساب غير مثبّت على هذا الهاتف."
@@ -154,7 +165,7 @@ class Agent(private val appContext: Context) {
             is AgentCommand.SendMessage -> send(command, pkg, reply, autoApprove = u.sure && Prefs.autoApprove(appContext))
             is AgentCommand.ReadChat -> read(command, pkg, reply)
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
-            AgentCommand.Unknown -> Unit
+            is AgentCommand.AutoReply, AgentCommand.StopAutoReply, AgentCommand.Unknown -> Unit
         }
     }
 
@@ -254,6 +265,27 @@ class Agent(private val appContext: Context) {
         names.forEach { reply.choices += it to commandFor(it) }
     }
 
+    private fun autoReply(command: AgentCommand, reply: ChatItem) {
+        if (command == AgentCommand.StopAutoReply) {
+            val s = AutoReply.stop(appContext)
+            reply.text = if (s == null) "لا يوجد رد تلقائي يعمل الآن." else "أوقفتُ الرد التلقائي على ${s.matchedName ?: s.contact}. أرسلتُ ${s.sent} ${if (s.sent == 1) "رد" else "ردود"}."
+            reply.status = Status.DONE
+            return
+        }
+        val c = command as AgentCommand.AutoReply
+        if (!AutoReply.hasAccess(appContext)) {
+            reply.text = "أحتاج إذن «الوصول إلى الإشعارات» لأقرأ رسائل ${c.contact} وأرد عليها من الإشعار نفسه، بدون فتح واتساب. اضغط الزر، فعّل GENESIS، ثم أعد الأمر."
+            reply.status = Status.NEEDS_YOU
+            reply.offerNotificationAccess = true
+            return
+        }
+        val s = AutoReply.start(appContext, c.contact, c.minutes, Prefs.ownerName(appContext))
+        val ai = if (model() != null) "أكتب الردود بالذكاء الاصطناعي، قصيرة وبلا وعود" else "بدون مفتاح ذكاء اصطناعي سأرسل رداً واحداً ثابتاً: «${s.owner} مشغول الآن وسيرد عليك قريباً»"
+        reply.text = "بدأ الرد التلقائي على ${c.contact} حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
+            "• $ai، وتبدأ كل رسالة بـ «(رد آلي)».\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\nللإيقاف اكتب: أوقف الرد التلقائي"
+        reply.status = Status.DONE
+    }
+
     private suspend fun schedule(s: ScheduledCommand, reply: ChatItem) {
         val u = understand(s.command, reply)
         if (u.command == AgentCommand.Unknown) {
@@ -266,6 +298,8 @@ class Agent(private val appContext: Context) {
         val what = when (val c = u.command) {
             is AgentCommand.SendMessage -> "أرسل لـ ${c.contact}: «${c.message}»"
             is AgentCommand.ReadChat -> "أقرأ محادثة ${c.contact}"
+            is AgentCommand.AutoReply -> "أبدأ الرد التلقائي على ${c.contact} لمدة ${c.minutes} دقيقة"
+            AgentCommand.StopAutoReply -> "أوقف الرد التلقائي"
             else -> "أفتح واتساب"
         }
         reply.text = "تمت الجدولة ⏰ $whenText\n$what\n\nيجب أن يكون الهاتف مفتوح القفل وقتها، وإلا أنفّذها فور فتحه. للإلغاء: الإعدادات ← المهام المجدولة."

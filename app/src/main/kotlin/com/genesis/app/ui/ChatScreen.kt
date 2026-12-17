@@ -217,6 +217,14 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
                         .padding(horizontal = 18.dp, vertical = 11.dp),
                 ) { Text(label, color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
             }
+            if (item.offerNotificationAccess) {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Box(
+                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent)
+                        .clickable { open(ctx, com.genesis.app.autoreply.AutoReply.accessSettings()) }
+                        .padding(horizontal = 18.dp, vertical = 11.dp),
+                ) { Text("تفعيل الوصول إلى الإشعارات", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            }
             if (item.offerSetup) {
                 Box(
                     Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent).clickable(onClick = onOpenSetup)

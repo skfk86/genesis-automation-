@@ -25,6 +25,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.genesis.app.BuildConfig
 import com.genesis.app.agent.Scheduler
+import com.genesis.app.autoreply.AutoReply
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import com.genesis.app.engine.Engine
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
@@ -54,6 +61,33 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
                 else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل».",
                 color = Calm.Muted, fontSize = 13.sp,
             )
+        }
+        var session by remember { mutableStateOf(AutoReply.current(context)) }
+        var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
+        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("الرد التلقائي", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(
+                session?.let { "يعمل الآن: ${it.matchedName ?: it.contact} حتى ${Scheduler.describe(it.endMillis)} (${it.sent} من ${it.maxReplies} ردود)" }
+                    ?: "متوقف. اكتب في المحادثة مثلاً: رد على أحمد لمدة ساعة",
+                color = Calm.Muted, fontSize = 13.sp,
+            )
+            session?.let {
+                Text("إيقاف الآن", color = Calm.Danger, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable { AutoReply.stop(context); session = null }.padding(vertical = 6.dp))
+            }
+            val access = AutoReply.hasAccess(context)
+            Text(if (access) "الوصول إلى الإشعارات: مفعّل" else "الوصول إلى الإشعارات: غير مفعّل (مطلوب للرد التلقائي)", color = Calm.Muted, fontSize = 13.sp)
+            if (!access) Text("تفعيل", color = Calm.Accent, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable { open(context, AutoReply.accessSettings()) }.padding(vertical = 6.dp))
+            Text("اسمك في الردود (مثلاً: «علوش مشغول الآن…»)", color = Calm.Muted, fontSize = 13.sp)
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(12.dp)) {
+                if (owner.isEmpty()) Text("اكتب اسمك", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(
+                    value = owner, onValueChange = { owner = it.take(30); Prefs.setOwnerName(context, owner) }, singleLine = true,
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسمك في الردود" },
+                )
+            }
         }
         var scheduled by remember { mutableStateOf(Scheduler.all(context)) }
         Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

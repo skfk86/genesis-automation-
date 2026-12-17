@@ -12,6 +12,9 @@ sealed interface AgentCommand {
     @Serializable data class SendMessage(val contact: String, val message: String, val guessed: Boolean = false) : AgentCommand
     @Serializable data class ReadChat(val contact: String) : AgentCommand
     @Serializable data object OpenWhatsApp : AgentCommand
+    /** Answer [contact]'s WhatsApp messages for [minutes] (from the notification, never by navigating). */
+    @Serializable data class AutoReply(val contact: String, val minutes: Int) : AgentCommand
+    @Serializable data object StopAutoReply : AgentCommand
     @Serializable data object Unknown : AgentCommand
 }
 
@@ -40,6 +43,7 @@ object CommandParser {
         val text = clean(raw)
         if (text.isEmpty()) return AgentCommand.Unknown
         openApp(text)?.let { return it }
+        autoReply(text)?.let { return it }
         readChat(text)?.let { return it }
         sendArabic(text)?.let { return it }
         sendEnglish(text)?.let { return it }
@@ -53,6 +57,47 @@ object CommandParser {
         val ar = Regex("^(?:افتح|إفتح|شغل|شغّل)\\s+(?:ال)?(?:واتساب|واتس اب|واتس)$")
         val en = Regex("^(?:open|launch|start)\\s+whats\\s?app$", RegexOption.IGNORE_CASE)
         return if (ar.matches(t) || en.matches(t)) AgentCommand.OpenWhatsApp else null
+    }
+
+    private fun autoReply(t: String): AgentCommand? {
+        val n = ScheduleParser.normalizeDigits(t)
+        if (Regex("^(?:أوقف|اوقف|إيقاف|ايقاف|وقف|وقّف|ألغ|الغ|إلغاء|الغاء)\\s+(?:ال)?رد(?:ود)?\\s*(?:ال)?(?:تلقائي|آلي|الي)?\\.?$").matches(n) ||
+            Regex("^(?:stop|cancel|end)\\s+auto[- ]?reply(?:ing)?\\.?$", RegexOption.IGNORE_CASE).matches(n)
+        ) return AgentCommand.StopAutoReply
+        val ar = Regex("^(?:رد|ردّ|رُد|تولّى|تولى)\\s+(?:(?:ال)?تلقائي(?:اً|ا)?\\s+)?(?:على|علي|عن)\\s+(.+?)(?:\\s+(?:لمدة|لمده|مدة)\\s*(.+))?$")
+        val en = Regex("^(?:auto[- ]?reply|reply)\\s+(?:to\\s+)?(.+?)(?:\\s+for\\s+(.+))?$", RegexOption.IGNORE_CASE)
+        val m = ar.find(n) ?: en.find(n) ?: return null
+        var contact = stripApp(m.groupValues[1]).trim()
+        var durationText = m.groupValues[2].trim()
+        // "رد على أحمد: تمام" is a one-off message, not an auto-reply session.
+        if (Regex("[:：،,]").containsMatchIn(contact)) {
+            val one = splitContactAndMessage(stripApp(m.groupValues[0].substringAfter(' ').replaceFirst(Regex("^(?:(?:ال)?تلقائي(?:اً|ا)?\\s+)?(?:على|علي|عن)\\s+"), "")))
+            return (one as? AgentCommand.SendMessage)?.takeIf { durationText.isEmpty() }
+        }
+        // "رد على أحمد ساعتين": the duration may follow the name without "لمدة".
+        if (durationText.isEmpty()) {
+            val tail = Regex("\\s+((?:\\d+\\s*(?:دقيقة|دقيقه|دقائق|دقايق|ساعة|ساعه|ساعات))|ساعة|ساعه|ساعتين|نص ساعة|نصف ساعة|ربع ساعة)$").find(contact)
+            if (tail != null) { durationText = tail.groupValues[1]; contact = contact.substring(0, tail.range.first).trim() }
+        }
+        val minutes = if (durationText.isEmpty()) 60 else minutes(durationText) ?: return null
+        if (contact.isEmpty() || contact.split(' ').size > 4 || minutes !in 1..720) return null
+        return AgentCommand.AutoReply(contact, minutes)
+    }
+
+    private fun minutes(s: String): Int? {
+        val t = s.trim().removePrefix("ال")
+        return when (t) {
+            "ساعة", "ساعه", "an hour", "hour", "one hour" -> 60
+            "ساعتين", "ساعتان", "two hours" -> 120
+            "نص ساعة", "نص ساعه", "نصف ساعة", "نصف ساعه", "half an hour" -> 30
+            "ربع ساعة", "ربع ساعه" -> 15
+            else -> {
+                val m = Regex("^(\\d{1,3})\\s*(دقيقة|دقيقه|دقائق|دقايق|د|ساعة|ساعه|ساعات|minutes?|mins?|hours?|hrs?|h|m)$", RegexOption.IGNORE_CASE).find(t) ?: return null
+                val n = m.groupValues[1].toInt()
+                val unit = m.groupValues[2].lowercase()
+                if (unit.startsWith("ساع") || unit.startsWith("h")) n * 60 else n
+            }
+        }
     }
 
     private fun readChat(t: String): AgentCommand? {
