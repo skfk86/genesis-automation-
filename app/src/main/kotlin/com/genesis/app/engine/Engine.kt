@@ -75,7 +75,14 @@ object Engine {
      * Runs a task through the accessibility service, with the curtain and stop button shown for
      * its whole duration. [onProgress] hears each step as it starts (any thread).
      */
-    suspend fun run(context: Context, task: UiTask, autoApprove: Boolean = false, onProgress: (StepProgress) -> Unit = {}): RunReport {
+    suspend fun run(
+        context: Context,
+        task: UiTask,
+        autoApprove: Boolean = false,
+        /** Runs while the curtain is still up (read the screen, bring GENESIS back) so WhatsApp never flashes. */
+        beforeHide: suspend (RunReport) -> Unit = {},
+        onProgress: (StepProgress) -> Unit = {},
+    ): RunReport {
         val service = GenesisAccessibilityService.instance
         val report = if (service == null) {
             val now = System.currentTimeMillis()
@@ -88,6 +95,7 @@ object Engine {
                     UiRunner(service, SystemEngineClock, service.stopSignal, service.approvalGate, ledger(context), pacer(),
                         progress = { p -> service.showProgress(p.label, p.index, p.total); onProgress(p) }).run(task)
                 }.let { it.copy(backend = it.backend + ";curtain=" + service.curtainCheck) }
+                    .also { r -> runCatching { beforeHide(r) } }
             } finally {
                 service.endTask()
             }

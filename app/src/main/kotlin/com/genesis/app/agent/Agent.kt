@@ -201,15 +201,15 @@ class Agent(private val appContext: Context) {
     private suspend fun read(c: AgentCommand.ReadChat, pkg: String, reply: ChatItem) {
         val task = WhatsAppRecipes.openChat("wa-read-${System.currentTimeMillis()}", c.contact, pkg)
         reply.text = "أقرأ محادثة ${c.contact}…"
-        val r = runTask(task, reply, bringBack = false)
+        var snap: ScreenSnapshot? = null
+        // Read the chat while the curtain still covers it, then come back to GENESIS.
+        val r = runTask(task, reply, underCurtain = { rr -> if (rr.result == RunResult.SUCCESS) snap = GenesisAccessibilityService.instance?.snapshot() })
         if (r.result != RunResult.SUCCESS) {
             reply.text = if (r.result == RunResult.STOPPED) "أوقفتُ المهمة." else failureText(r, c.contact)
             offerChoices(r, reply, c.contact) { name -> "اقرأ محادثة $name" }
             finish(r, reply)
             return
         }
-        val snap = GenesisAccessibilityService.instance?.snapshot()
-        bringBack()
         val messages = snap?.let { ChatScreenReader(WhatsAppRecipes.profile(pkg)).read(it).messages }.orEmpty()
         if (messages.isEmpty()) {
             reply.text = "فتحتُ محادثة ${c.contact} لكن لم أجد رسائل ظاهرة على الشاشة."
@@ -233,12 +233,27 @@ class Agent(private val appContext: Context) {
     /** The search results on screen when a contact could not be picked (to offer the names). */
     private var pickScreen: ScreenSnapshot? = null
 
-    private suspend fun runTask(task: UiTask, reply: ChatItem, bringBack: Boolean = true, autoApprove: Boolean = false): RunReport {
+    private suspend fun runTask(
+        task: UiTask,
+        reply: ChatItem,
+        bringBack: Boolean = true,
+        autoApprove: Boolean = false,
+        underCurtain: suspend (RunReport) -> Unit = {},
+    ): RunReport {
         reply.status = Status.WORKING
         reply.steps.clear()
         pickScreen = null
         task.steps.forEach { reply.steps += StepLine(it.label) }
-        val r = Engine.run(appContext, task, autoApprove) { p ->
+        val beforeHide: suspend (RunReport) -> Unit = { r ->
+            val service = GenesisAccessibilityService.instance
+            if (r.result == RunResult.FAILED && r.steps.lastOrNull()?.label == WhatsAppRecipes.STEP_PICK) pickScreen = service?.snapshot()
+            underCurtain(r)
+            if (bringBack) {
+                bringBack()
+                service?.waitForAppOnTop(appContext.packageName)
+            }
+        }
+        val r = Engine.run(appContext, task, autoApprove, beforeHide) { p ->
             main.post {
                 reply.steps.forEachIndexed { i, s -> s.state = if (i < p.index) StepState.DONE else if (i == p.index) StepState.RUNNING else StepState.PENDING }
                 reply.progress = p.index.toFloat() / p.total
@@ -253,10 +268,6 @@ class Agent(private val appContext: Context) {
             }
         }
         reply.progress = if (r.result == RunResult.SUCCESS) 1f else reply.progress
-        if (r.result == RunResult.FAILED && r.steps.lastOrNull()?.label == WhatsAppRecipes.STEP_PICK) {
-            pickScreen = GenesisAccessibilityService.instance?.snapshot()
-        }
-        if (bringBack) bringBack()
         return r
     }
 

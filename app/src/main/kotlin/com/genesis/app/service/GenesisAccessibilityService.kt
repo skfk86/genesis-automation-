@@ -197,6 +197,17 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Root of the app the person sees under our curtain. Not rootInActiveWindow: touching the
      * curtain can make the overlay the "active" window, and the engine must keep reading WhatsApp.
      */
+    /** Waits (up to [timeoutMs]) until [pkg] is the app on top, under the curtain. */
+    suspend fun waitForAppOnTop(pkg: String, timeoutMs: Long = 2_000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val top = withContext(Dispatchers.Main) { appRoot()?.packageName?.toString() }
+            if (top == pkg) { delay(150); return true } // let its first frame draw before the curtain lifts
+            delay(60)
+        }
+        return false
+    }
+
     private fun appRoot(): AccessibilityNodeInfo? {
         val top = windows.orEmpty()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
