@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY }
+private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS }
 
 internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
@@ -86,7 +86,12 @@ private fun AppRoot() {
         Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
         Screen.SETTINGS -> {
             BackHandler { screen = Screen.CHAT }
-            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY })
+            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY },
+                onOpenExtensions = { screen = Screen.EXTENSIONS })
+        }
+        Screen.EXTENSIONS -> {
+            BackHandler { screen = Screen.SETTINGS }
+            ExtensionsScreen(onBack = { screen = Screen.SETTINGS })
         }
         Screen.HISTORY -> {
             BackHandler { screen = Screen.SETTINGS }

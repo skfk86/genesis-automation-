@@ -52,7 +52,7 @@ import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
@@ -104,6 +104,20 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Column(Modifier.weight(1f)) {
                 Text("سجل المهام", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("كل ما فعلتُه، ومتى، وهل نجح", color = Calm.Muted, fontSize = 13.sp)
+            }
+            Text("←", color = Calm.Accent, fontSize = 18.sp)
+        }
+
+        // Skills and connectors (GitHub, any MCP server).
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Calm.Surface)
+                .border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenExtensions).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("المهارات والموصلات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("اربط GitHub وأي خادم MCP، وأضف مهارات جديدة", color = Calm.Muted, fontSize = 13.sp)
             }
             Text("←", color = Calm.Accent, fontSize = 18.sp)
         }

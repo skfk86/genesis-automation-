@@ -41,6 +41,25 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.genesis.app.ext.ConnectorHub
+import com.genesis.app.ext.ExtensionStore
+import com.genesis.extensions.AnthropicChat
+import com.genesis.extensions.BoundTool
+import com.genesis.extensions.LoopListener
+import com.genesis.extensions.ModelException
+import com.genesis.extensions.OpenAiCompatChat
+import com.genesis.extensions.ToolChatModel
+import com.genesis.extensions.ToolLoop
+import com.genesis.extensions.ToolResult
+import com.genesis.extensions.ToolSpec
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 enum class StepState { PENDING, RUNNING, DONE, FAILED }
 
@@ -149,8 +168,12 @@ class Agent(private val appContext: Context) {
         )
     }
 
-    private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean) {
+    private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean, tools: Boolean = true) {
         if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply) }
+        // Skills and connectors: anything the offline parser is not sure of goes to the agent loop.
+        if (tools && !GREETING.matches(text) && ExtensionStore.active(appContext) && !offlineSure(text)) {
+            toolModel()?.let { return runWithTools(text, reply, it) }
+        }
         val u = understand(text, reply)
         if (u.error != null) {
             reply.text = "${u.error}\nجرّب صيغة مثل: أرسل لأحمد: مرحبا"
@@ -644,6 +667,61 @@ class Agent(private val appContext: Context) {
         }
     }.trim()
 
+    private fun offlineSure(text: String): Boolean {
+        val c = CommandParser.parse(text)
+        return c != AgentCommand.Unknown && (c as? AgentCommand.SendMessage)?.guessed != true
+    }
+
+    /** The user's AI as a tool-calling model (same key and order as [model]). */
+    private fun toolModel(): ToolChatModel? =
+        secrets.get(SecretStore.GROQ_KEY)?.let { key ->
+            OpenAiCompatChat(GroqModel.ENDPOINT, key, GroqModel.DEFAULT_MODEL, "Groq",
+                extra = buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) })
+        } ?: secrets.get(SecretStore.CLAUDE_KEY)?.let { AnthropicChat(it, "claude-opus-5-5") }
+
+    /**
+     * The agent loop with the person's connectors and skills, plus one tool for the phone's own
+     * commands (WhatsApp, email, "what did I miss"), which keep their own approvals and checks.
+     */
+    private suspend fun runWithTools(text: String, reply: ChatItem, ai: ToolChatModel) {
+        reply.text = "أجهّز الأدوات…"
+        reply.status = Status.WORKING
+        reply.steps.clear()
+        val (connectorTools, errors) = ConnectorHub.boundTools(appContext)
+        val phone = BoundTool(PHONE_TOOL) phone@{ args ->
+            val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            if (cmd.isEmpty()) return@phone ToolResult("command is empty", isError = true)
+            val item = ChatItem(nextId++, fromUser = false, text = "…", status = Status.THINKING)
+            main.post { items += item }
+            handle(cmd, item, scheduled = false, tools = false)
+            ToolResult("${item.status ?: Status.DONE}: ${item.text}", isError = item.status == Status.FAILED)
+        }
+        val listener = object : LoopListener {
+            override fun onStep(label: String) {
+                main.post { reply.steps += StepLine(label).apply { state = StepState.RUNNING }; reply.text = "$label…" }
+            }
+            override fun onStepDone(ok: Boolean) {
+                main.post { reply.steps.lastOrNull()?.state = if (ok) StepState.DONE else StepState.FAILED }
+            }
+            override suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean {
+                val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(300) }
+                val ok = askInApp(reply, "🔧 ${tool.source}: ${tool.originalName.replace('_', ' ')}\n$details\nهل أنفّذ هذه الخطوة؟")
+                reply.status = Status.WORKING
+                return ok
+            }
+        }
+        val result = try {
+            ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
+                .run(text, connectorTools + phone, ExtensionStore.skills(appContext), listener, Prefs.ownerName(appContext).let { "The phone's owner is called $it." })
+        } catch (e: ModelException) {
+            reply.text = e.userMessage
+            reply.status = Status.FAILED
+            return
+        }
+        reply.text = result.text + if (errors.isNotEmpty()) "\n\n⚠️ موصلات لم تعمل الآن: ${errors.joinToString("؛ ")}" else ""
+        reply.status = if (result.stopped) Status.STOPPED else Status.DONE
+    }
+
     private fun whatsAppPackage(): String? = listOf(WhatsAppRecipes.PACKAGE, WhatsAppRecipes.BUSINESS_PACKAGE)
         .firstOrNull { Engine.isInstalled(appContext, it) }
 
@@ -654,6 +732,21 @@ class Agent(private val appContext: Context) {
     }
 
     companion object {
+        private val PHONE_TOOL = ToolSpec(
+            name = "phone_command",
+            description = "Do one thing on this phone with GENESIS's own engine, written as ONE Arabic command the way the user " +
+                "would type it. Supported: send a WhatsApp message ('أرسل لأحمد: نص الرسالة'), read or summarise a chat " +
+                "('اقرأ محادثة أحمد'), unread messages and emails ('ماذا فاتني؟'), suggest replies ('اقترح ردوداً على أحمد'), " +
+                "auto-reply for a while ('رد على أحمد لمدة ساعة'), reply to an email in the notifications ('رد على إيميل أحمد: نص'), " +
+                "open WhatsApp ('افتح واتساب'). GENESIS asks the user itself before sending. Returns the outcome.",
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") { putJsonObject("command") { put("type", "string"); put("description", "One Arabic command") } }
+                put("required", JsonArray(listOf(JsonPrimitive("command"))))
+            },
+            needsApproval = false,
+            source = ToolLoop.BUILT_IN,
+        )
         private val GREETING = Regex("^(?:مرحبا|مرحباً|مرحبًا|السلام عليكم.*|سلام|هلا|هلا والله|أهلا|اهلا|أهلاً|هاي|صباح الخير|مساء الخير|hi|hello|hey)[!.؟?\\s]*$", RegexOption.IGNORE_CASE)
         @Volatile private var instance: Agent? = null
         fun get(context: Context): Agent = instance ?: synchronized(this) {
