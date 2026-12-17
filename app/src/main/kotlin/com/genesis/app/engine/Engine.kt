@@ -69,25 +69,36 @@ object Engine {
     private fun ledger(context: Context): EffectLedger =
         ledger ?: EffectLedger(FileEffectStore(File(context.filesDir, "effects.json")), SystemEngineClock).also { ledger = it }
 
-    private fun pacer(): Pacer = pacer ?: Pacer(SystemEngineClock, minGapMillis = 250, jitterMillis = 150).also { pacer = it }
+    private fun pacer(): Pacer = pacer ?: Pacer(SystemEngineClock, minGapMillis = 120, jitterMillis = 80).also { pacer = it }
 
     /**
      * Runs a task through the accessibility service, with the curtain and stop button shown for
      * its whole duration. [onProgress] hears each step as it starts (any thread).
      */
-    suspend fun run(context: Context, task: UiTask, onProgress: (StepProgress) -> Unit = {}): RunReport {
+    suspend fun run(
+        context: Context,
+        task: UiTask,
+        autoApprove: Boolean = false,
+        /** Runs while the curtain is still up (read the screen, bring GENESIS back) so WhatsApp never flashes. */
+        beforeHide: suspend (RunReport) -> Unit = {},
+        /** Runs once the curtain is up, before the first step (e.g. open Gmail's reply screen from its notification). */
+        prelude: suspend () -> Unit = {},
+        onProgress: (StepProgress) -> Unit = {},
+    ): RunReport {
         val service = GenesisAccessibilityService.instance
         val report = if (service == null) {
             val now = System.currentTimeMillis()
             RunReport(task.id, task.name, "none", now, now, RunResult.FAILED,
                 "خدمة إمكانية الوصول غير مفعّلة", emptyList(), emptyList())
         } else {
-            service.beginTask()
+            service.beginTask(autoApprove = autoApprove)
             try {
+                runCatching { prelude() }
                 withContext(Dispatchers.Default) {
                     UiRunner(service, SystemEngineClock, service.stopSignal, service.approvalGate, ledger(context), pacer(),
                         progress = { p -> service.showProgress(p.label, p.index, p.total); onProgress(p) }).run(task)
-                }
+                }.let { it.copy(backend = it.backend + ";curtain=" + service.curtainCheck) }
+                    .also { r -> runCatching { beforeHide(r) } }
             } finally {
                 service.endTask()
             }
@@ -104,7 +115,7 @@ object Engine {
 
     fun deviceInfo(context: Context): DeviceInfo {
         val pm = context.packageManager
-        val apps = listOf("com.whatsapp", "com.whatsapp.w4b")
+        val apps = listOf("com.whatsapp", "com.whatsapp.w4b", "com.google.android.gm")
             .mapNotNull { pkg ->
                 runCatching { pkg to (pm.getPackageInfo(pkg, 0).versionName ?: "?") }.getOrNull()
             }.toMap()

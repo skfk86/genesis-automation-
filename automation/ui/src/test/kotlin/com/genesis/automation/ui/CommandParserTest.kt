@@ -2,6 +2,7 @@ package com.genesis.automation.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class CommandParserTest {
 
@@ -35,8 +36,72 @@ class CommandParserTest {
 
     @Test
     fun unclearIsUnknown() {
-        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لأحمد سأتأخر"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("ما الطقس اليوم؟"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse(""))
+    }
+
+    @Test
+    fun withoutSeparatorTheFirstWordIsAGuessedName() {
+        assertEquals(AgentCommand.SendMessage("أحمد", "سأتأخر", guessed = true), CommandParser.parse("أرسل لأحمد سأتأخر"))
+        assertEquals(AgentCommand.SendMessage("محمد", "كيفك يا غالي", guessed = true), CommandParser.parse("ابعت لمحمد كيفك يا غالي"))
+        assertEquals(AgentCommand.SendMessage("Sara", "see you soon", guessed = true), CommandParser.parse("text Sara see you soon"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لأحمد"))
+    }
+
+    @Test
+    fun autoReply() {
+        assertEquals(AgentCommand.AutoReply("أحمد", 60), CommandParser.parse("رد على أحمد لمدة ساعة"))
+        assertEquals(AgentCommand.AutoReply("أحمد علي", 120), CommandParser.parse("رد على أحمد علي ساعتين"))
+        assertEquals(AgentCommand.AutoReply("أبوي", 30), CommandParser.parse("رد تلقائي على أبوي لمدة 30 دقيقة"))
+        assertEquals(AgentCommand.AutoReply("أمي", 60), CommandParser.parse("رد على أمي"))
+        assertEquals(AgentCommand.AutoReply("Ahmed", 90), CommandParser.parse("auto reply to Ahmed for 90 minutes"))
+        assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("أوقف الرد التلقائي"))
+        assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("stop auto reply"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("رد على أحمد لمدة شهر"))
+        assertEquals(AgentCommand.SendMessage("أحمد", "تمام، أشوفك بكرة"), CommandParser.parse("رد على أحمد: تمام، أشوفك بكرة"))
+    }
+
+    @Test
+    fun newCommands() {
+        assertEquals(AgentCommand.Missed, CommandParser.parse("ماذا فاتني؟"))
+        assertEquals(AgentCommand.Missed, CommandParser.parse("وش فاتني"))
+        assertEquals(AgentCommand.Missed, CommandParser.parse("لخص الرسائل الجديدة"))
+        assertEquals(AgentCommand.Missed, CommandParser.parse("what did I miss?"))
+        assertEquals(AgentCommand.SaveAlias("أبوي", "الوالد الغالي"), CommandParser.parse("اختصار: أبوي = الوالد الغالي"))
+        assertEquals(AgentCommand.SuggestReplies("أحمد"), CommandParser.parse("اقترح رد على أحمد"))
+        assertEquals(AgentCommand.SendMany(listOf("أحمد", "محمد", "سارة"), "الاجتماع الساعة 5"), CommandParser.parse("أرسل لأحمد، محمد و سارة: الاجتماع الساعة 5"))
+        assertEquals(AgentCommand.SendMany(listOf("Ahmed", "Sara"), "hi"), CommandParser.parse("send Ahmed, Sara: hi"))
+        // One name with a colon stays a single send; a name like «وداعة» is not split.
+        assertEquals(send("أحمد وداعة", "مرحبا"), CommandParser.parse("أرسل لأحمد وداعة: مرحبا"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لـ أ، ب، ج، د، هـ، و1: كثير"))
+    }
+
+    @Test
+    fun email() {
+        assertEquals(AgentCommand.ReplyEmail("أحمد", "شكراً، وصلني"), CommandParser.parse("رد على إيميل أحمد: شكراً، وصلني"))
+        assertEquals(AgentCommand.ReplyEmail("الشركة", "تمام"), CommandParser.parse("رد على الايميل من الشركة: تمام"))
+        assertEquals(AgentCommand.ReplyEmail("John", "Thanks"), CommandParser.parse("reply to email from John: Thanks"))
+    }
+
+    @Test
+    fun replyStyle() {
+        val t = "رد لها بشكل طبيعي وكانك اي شخص تكلم بصفتي انا"
+        assertEquals(AgentCommand.AutoReplyStyle(t), CommandParser.parse(t))
+        assertEquals(AgentCommand.AutoReplyStyle("خلي الردود بلهجتي"), CommandParser.parse("خلي الردود بلهجتي"))
+        // A message with ":" is still a send, and a timed session is still a session.
+        assertEquals(AgentCommand.AutoReply("أحمد", 60), CommandParser.parse("رد على أحمد لمدة ساعة"))
+        assertTrue(CommandParser.parse("رد على أحمد: بشكل طبيعي") is AgentCommand.SendMessage)
+    }
+
+    @Test
+    fun followups() {
+        val again = CommandParser.parse("ارسل لها مرة أخرى")
+        assertEquals(send("سناء القاسم", "مرحبا").copy(guessed = false),
+            (Followups.resolve(again, "سناء القاسم", "مرحبا") as AgentCommand.SendMessage).copy(guessed = false))
+        val toHer = Followups.resolve(CommandParser.parse("أرسل لها: وصلت"), "سناء القاسم", "مرحبا") as AgentCommand.SendMessage
+        assertEquals("سناء القاسم", toHer.contact); assertEquals("وصلت", toHer.message)
+        assertEquals(null, Followups.resolve(again, null, null))
+        val normal = CommandParser.parse("أرسل لأحمد: مرة أخرى سأتأخر")
+        assertEquals(normal, Followups.resolve(normal, "سناء", "مرحبا"))
     }
 }

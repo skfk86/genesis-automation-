@@ -28,6 +28,12 @@ data class Selector(
      * rule is tried. Used where picking the wrong one is harmful, such as choosing a contact.
      */
     val requireUnique: Boolean = false,
+    /** Text rules look at the visible text only, never the content description (rows describe their last message). */
+    val textOnly: Boolean = false,
+    /** Only elements whose text is at most this long (names, not message previews). */
+    val maxTextLength: Int? = null,
+    /** Only elements that start in the top part of the screen (for example 0.15 = the title bar). */
+    val topFraction: Float? = null,
 ) {
     init {
         require(
@@ -64,7 +70,7 @@ data class LocateResult(
 object Locator {
 
     fun find(snapshot: ScreenSnapshot, selector: Selector): LocateResult? {
-        val base = snapshot.visibleElements.filter { matchesFlags(it, selector) }
+        val base = snapshot.visibleElements.filter { matchesFlags(it, selector) && withinLimits(it, selector, snapshot.screenHeight) }
         // An exact resource id is trusted whatever the role; weaker rules also need the role to match.
         val roleFiltered = if (selector.roles.isEmpty()) base else base.filter { it.role in selector.roles }
         val rules: List<Pair<MatchStrategy, (UiElement) -> Boolean>> = listOf(
@@ -73,7 +79,7 @@ object Locator {
             MatchStrategy.TEXT to { e -> !e.password && selector.texts.any { t -> e.text.equalsNormalized(t) } },
             MatchStrategy.TEXT_CONTAINS to { e ->
                 !e.password && selector.textContains.any { t ->
-                    e.text.containsNormalized(t) || e.description.containsNormalized(t)
+                    e.text.containsNormalized(t) || (!selector.textOnly && e.description.containsNormalized(t))
                 }
             },
         )
@@ -89,6 +95,10 @@ object Locator {
         }
         return null
     }
+
+    private fun withinLimits(e: UiElement, s: Selector, screenHeight: Int): Boolean =
+        (s.maxTextLength == null || (e.text?.length ?: 0) <= s.maxTextLength) &&
+            (s.topFraction == null || screenHeight <= 0 || e.bounds.top < screenHeight * s.topFraction)
 
     private fun matchesFlags(e: UiElement, s: Selector): Boolean =
         (s.editable == null || e.editable == s.editable) &&

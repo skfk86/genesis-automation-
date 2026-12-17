@@ -21,6 +21,7 @@ object WhatsAppRecipes {
     const val STEP_VERIFY = "أتأكد أنها المحادثة الصحيحة"
     const val STEP_TYPE_MESSAGE = "أكتب الرسالة"
     const val STEP_SEND = "أرسل بعد موافقتك"
+    const val STEP_OPEN_DIRECT = "أفتح المحادثة مباشرة"
 
     private fun id(pkg: String, name: String) = "$pkg:id/$name"
 
@@ -40,12 +41,32 @@ object WhatsAppRecipes {
     fun resultFor(name: String) = Selector(
         texts = listOf(name), textContains = listOf(name),
         editable = false, region = Region.TOP, requireUnique = true,
+        // A chat row's description holds its last message, and search lists matching messages too:
+        // only a short visible name may be picked, never a message that mentions the name.
+        textOnly = true, maxTextLength = NAME_MAX,
     )
+
+    /**
+     * The distinct names on the search results screen that contain [name] (for "which one?").
+     * Short, non-editable texts only, so message previews and the search field are left out.
+     */
+    fun candidateNames(screen: ScreenSnapshot, name: String, max: Int = 5): List<String> =
+        screen.elements.asSequence()
+            .filter { !it.editable }
+            .mapNotNull { it.text?.trim() }
+            .filter { it.contains(name) && it.length <= 40 && '\n' !in it }
+            .distinct()
+            .take(max)
+            .toList()
 
     /** The open conversation shows [name] in its title bar. */
     fun conversationTitle(name: String) = Selector(
         texts = listOf(name), textContains = listOf(name), editable = false, region = Region.TOP,
+        // The title bar only: a message bubble that mentions the name must never pass this check.
+        textOnly = true, maxTextLength = NAME_MAX, topFraction = 0.14f,
     )
+
+    private const val NAME_MAX = 60
 
     fun profile(pkg: String): ChatProfile =
         if (pkg == PACKAGE) ChatProfile.WHATSAPP
@@ -78,6 +99,48 @@ object WhatsAppRecipes {
 
     fun openChat(taskId: String, contact: String, pkg: String = PACKAGE): UiTask =
         UiTask(taskId, "whatsapp: open chat", setOf(pkg), openChatSteps(contact, pkg))
+
+    /**
+     * The fast path: WhatsApp's official click-to-chat link opens the conversation with [phone]
+     * (digits with country code) directly, no search. [contact] is the name WhatsApp shows in the
+     * title bar, checked before anything is typed.
+     */
+    fun sendByPhone(taskId: String, contact: String, phone: String, message: String, effectKey: String, pkg: String = PACKAGE): UiTask {
+        require(message.isNotBlank()) { "message must not be blank" }
+        val digits = phone.filter { it.isDigit() }
+        require(digits.length in 7..15) { "phone must have a country code" }
+        val p = profile(pkg)
+        val link = "https://api.whatsapp.com/send?phone=$digits&text=" +
+            java.net.URLEncoder.encode(message, "UTF-8").replace("+", "%20")
+        return UiTask(
+            id = taskId,
+            name = "whatsapp: send message (direct)",
+            allowedPackages = setOf(pkg),
+            steps = listOf(
+                Step.Launch(pkg, STEP_OPEN_DIRECT, fresh = true, uri = link),
+                Step.WaitFor(
+                    Verification.All(listOf(
+                        Verification.InApp(pkg),
+                        Verification.ElementPresent(p.input),
+                        Verification.ElementPresent(conversationTitle(contact.trim())),
+                    )),
+                    STEP_VERIFY,
+                ),
+                // The link already filled the box; typing it again makes the text exact.
+                Step.TypeText(p.input, message, STEP_TYPE_MESSAGE),
+                Step.Effect(
+                    key = effectKey,
+                    action = p.send,
+                    app = "واتساب",
+                    title = "إرسال رسالة إلى ${contact.trim()}",
+                    content = message,
+                    proof = OutgoingTextProof(ChatScreenReader(p), message),
+                    notDeliveredEvidence = Verification.FieldContains(p.input, message),
+                    label = STEP_SEND,
+                ),
+            ),
+        )
+    }
 
     /** Opens the conversation with [contact], types [message] and sends it once after approval. */
     fun sendMessage(taskId: String, contact: String, message: String, effectKey: String, pkg: String = PACKAGE): UiTask {

@@ -80,16 +80,38 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Shows the curtain for the whole task. Touches on the curtain are absorbed (they cannot
      * disturb WhatsApp); the stop button and the volume-down key stop the task at once.
      */
-    suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط") = withContext(Dispatchers.Main) {
+    suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط", autoApprove: Boolean = false) = withContext(Dispatchers.Main) {
         stopSignal.reset()
+        this@GenesisAccessibilityService.autoApprove = autoApprove
+        curtainCheck = "unchecked"
         taskActive = true
         overlays.showCurtain(title) { stopSignal.stop("stop button") }
     }
 
     /** Called from any thread with the step that is starting. */
     fun showProgress(step: String, index: Int, total: Int) {
-        mainHandler.post { if (taskActive) overlays.updateCurtain(step, index, total) }
+        mainHandler.post {
+            if (!taskActive) return@post
+            overlays.updateCurtain(step, index, total)
+            // Once the target app is open (after step 1), note whether the curtain is truly on
+            // top: our overlay must be listed above the app among the screen's windows.
+            if (index == 1) curtainCheck = overlays.curtainState() + ";top=" + topWindowType()
+        }
     }
+
+    /** Diagnostics for the last task, added to its report (no message text). */
+    @Volatile var curtainCheck: String = "unchecked"
+        private set
+
+    private fun topWindowType(): String = runCatching {
+        val top = windows.maxByOrNull { it.layer } ?: return "none"
+        when (top.type) {
+            AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "overlay"
+            AccessibilityWindowInfo.TYPE_APPLICATION -> "app:" + (top.root?.packageName ?: "?")
+            AccessibilityWindowInfo.TYPE_SYSTEM -> "system"
+            else -> "type" + top.type
+        }
+    }.getOrDefault("error")
 
     suspend fun endTask() = withContext(Dispatchers.Main) {
         taskActive = false
@@ -97,7 +119,11 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     }
 
     /** Approval shown on top of the target app. Cancelled (= rejected) if the task is stopped. */
+    /** The user chose "send without asking" and this task's command was clear. */
+    @Volatile private var autoApprove = false
+
     val approvalGate = ApprovalGate { r: ApprovalRequest ->
+        if (autoApprove) return@ApprovalGate ApprovalDecision.Approved
         val answer = CompletableDeferred<Boolean>()
         withContext(Dispatchers.Main) { overlays.showApproval(r.title, r.app, r.content) { answer.complete(it) } }
         var result: Boolean? = null
@@ -124,7 +150,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
-        is UiOp.LaunchApp -> launch(op.packageName, op.fresh)
+        is UiOp.LaunchApp -> launch(op.packageName, op.fresh, op.uri)
     }
 
     private suspend fun tap(target: UiElement): OpResult {
@@ -152,8 +178,13 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return OpResult(gestureSwipe(x, y1, x, y2, 350), "swipe gesture")
     }
 
-    private fun launch(pkg: String, fresh: Boolean): OpResult {
-        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return OpResult(false, "app $pkg not installed or not visible")
+    private fun launch(pkg: String, fresh: Boolean, uri: String? = null): OpResult {
+        val intent = if (uri != null) {
+            // Direct link (e.g. WhatsApp click-to-chat): opens the right chat in one step, no searching.
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).setPackage(pkg)
+        } else {
+            packageManager.getLaunchIntentForPackage(pkg) ?: return OpResult(false, "app $pkg not installed or not visible")
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Fresh: start on the app's home screen, never inside whatever conversation was left open.
         if (fresh) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -171,6 +202,17 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Root of the app the person sees under our curtain. Not rootInActiveWindow: touching the
      * curtain can make the overlay the "active" window, and the engine must keep reading WhatsApp.
      */
+    /** Waits (up to [timeoutMs]) until [pkg] is the app on top, under the curtain. */
+    suspend fun waitForAppOnTop(pkg: String, timeoutMs: Long = 2_000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val top = withContext(Dispatchers.Main) { appRoot()?.packageName?.toString() }
+            if (top == pkg) { delay(150); return true } // let its first frame draw before the curtain lifts
+            delay(60)
+        }
+        return false
+    }
+
     private fun appRoot(): AccessibilityNodeInfo? {
         val top = windows.orEmpty()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }

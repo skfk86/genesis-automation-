@@ -67,12 +67,21 @@ jobs:
           path: "**/build/reports/tests/"
           if-no-files-found: ignore
 
+      # The in-app updater reads versionCode/versionName from version.json in the release.
+      - name: Record app version
+        run: |
+          grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts > app/build/outputs/apk/debug/version-code.txt
+          grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts > app/build/outputs/apk/debug/version-name.txt
+          cat app/build/outputs/apk/debug/version-code.txt app/build/outputs/apk/debug/version-name.txt
+
       - name: Upload prototype APKs
         uses: actions/upload-artifact@v4
         with:
           name: genesis-prototype-apk
           path: |
             app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/version-code.txt
+            app/build/outputs/apk/debug/version-name.txt
             fixtures/chat/build/outputs/apk/debug/chat-debug.apk
 
   emulator:
@@ -144,12 +153,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           cp "$(find apk -name app-debug.apk | head -1)" genesis.apk
           cp "$(find apk -name chat-debug.apk | head -1)" genesis-test-chat.apk
           sha=$(sha256sum genesis.apk | cut -d' ' -f1)
           sha2=$(sha256sum genesis-test-chat.apk | cut -d' ' -f1)
+          code=$(cat "$(find apk -name version-code.txt | head -1)")
+          name=$(cat "$(find apk -name version-name.txt | head -1)")
+          # What the in-app updater checks: newer versionCode, then the file's SHA-256 after download.
+          CODE="$code" NAME="$name" SHA="$sha" SIZE="$(stat -c %s genesis.apk)" python3 -c '
+          import json, os
+          notes = os.environ.get("COMMIT_MESSAGE", "").split("\n")[0][:300]
+          json.dump({"versionCode": int(os.environ["CODE"]), "versionName": os.environ["NAME"],
+                     "sha256": os.environ["SHA"], "size": int(os.environ["SIZE"]), "notes": notes,
+                     "commit": os.environ["GITHUB_SHA"]}, open("version.json", "w"), ensure_ascii=False)'
+          cat version.json
           gh release delete prototype --yes --cleanup-tag || true
-          gh release create prototype genesis.apk genesis-test-chat.apk --prerelease --target "$GITHUB_SHA" \
-            --title "GENESIS 0.4 Calm (WhatsApp agent, testing)" \
+          gh release create prototype genesis.apk genesis-test-chat.apk version.json --prerelease --target "$GITHUB_SHA" \
+            --title "GENESIS $name (WhatsApp agent, testing)" \
             --notes "Calm design WhatsApp agent for on-device testing. Install genesis.apk only (the test chat app is for automated tests). Commit $GITHUB_SHA. SHA-256: app $sha, test chat $sha2"

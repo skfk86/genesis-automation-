@@ -1,6 +1,8 @@
 package com.genesis.app.ui
 
 import android.content.Context
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -37,12 +39,39 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { SETUP, CHAT, SETTINGS }
+private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY }
 
 internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
     fun setupDone(c: Context) = p(c).getBoolean("setup_done", false)
     fun markSetupDone(c: Context) = p(c).edit().putBoolean("setup_done", true).apply()
+    /** Send without the approval card (only for clear offline commands). Off by default. */
+    fun autoApprove(c: Context) = p(c).getBoolean("auto_approve", false)
+    fun setAutoApprove(c: Context, on: Boolean) = p(c).edit().putBoolean("auto_approve", on).apply()
+    /** How auto-replies name the phone's owner ("علوش مشغول الآن…"). */
+    fun ownerName(c: Context) = p(c).getString("owner_name", null)?.takeIf { it.isNotBlank() } ?: "صاحب الرقم"
+    fun setOwnerName(c: Context, name: String) = p(c).edit().putString("owner_name", name.trim()).apply()
+    private val ALIASES = MapSerializer(String.serializer(), String.serializer())
+    /** Short names: "أبوي" -> the contact as saved in WhatsApp. */
+    /** The last person (and message) handled, for "أرسل لها مرة أخرى". Stays on the phone. */
+    fun lastContact(c: Context): String? = p(c).getString("last_contact", null)
+    fun lastMessage(c: Context): String? = p(c).getString("last_message", null)
+    fun setLast(c: Context, contact: String, message: String?) {
+        val e = p(c).edit().putString("last_contact", contact.trim())
+        if (message != null) e.putString("last_message", message)
+        e.apply()
+    }
+    fun aliases(c: Context): Map<String, String> = runCatching {
+        kotlinx.serialization.json.Json.decodeFromString(ALIASES, p(c).getString("aliases", null) ?: "{}")
+    }.getOrDefault(emptyMap())
+    fun saveAlias(c: Context, short: String, full: String) {
+        val m = aliases(c).toMutableMap().apply { put(short.trim(), full.trim()) }
+        p(c).edit().putString("aliases", kotlinx.serialization.json.Json.encodeToString(ALIASES, m.toMap())).apply()
+    }
+    fun removeAlias(c: Context, short: String) {
+        val m = aliases(c) - short
+        p(c).edit().putString("aliases", kotlinx.serialization.json.Json.encodeToString(ALIASES, m)).apply()
+    }
 }
 
 @Composable
@@ -50,12 +79,18 @@ private fun AppRoot() {
     val context = LocalContext.current
     val agent = remember { Agent.get(context) }
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
+    // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
+    androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
     when (screen) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
         Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
         Screen.SETTINGS -> {
             BackHandler { screen = Screen.CHAT }
-            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP })
+            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY })
+        }
+        Screen.HISTORY -> {
+            BackHandler { screen = Screen.SETTINGS }
+            HistoryScreen(onBack = { screen = Screen.SETTINGS })
         }
     }
 }

@@ -11,7 +11,8 @@ sealed interface UiOp {
     data class SetText(val target: UiElement, val text: String) : UiOp
     data class Scroll(val container: UiElement?, val direction: ScrollDirection) : UiOp
     data object Back : UiOp
-    data class LaunchApp(val packageName: String, val fresh: Boolean = false) : UiOp
+    /** Opens [packageName]; with [uri], opens that link inside it (for example a chat by phone number). */
+    data class LaunchApp(val packageName: String, val fresh: Boolean = false, val uri: String? = null) : UiOp
 
     /** Short description for logs. Never includes typed text, which may be private. */
     val summary: String

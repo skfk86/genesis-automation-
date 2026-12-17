@@ -38,6 +38,17 @@ internal class Overlays(private val context: Context) {
 
     val approvalVisible: Boolean get() = approvalPanel != null
 
+    /** For diagnostics: is the curtain really on screen (attached, visible, has a size)? */
+    fun curtainState(): String {
+        val v = curtain ?: return "absent"
+        return when {
+            !v.isAttachedToWindow -> "not-attached"
+            !v.isShown -> "not-shown"
+            v.width == 0 || v.height == 0 -> "zero-size"
+            else -> "shown-${v.width}x${v.height}"
+        }
+    }
+
     private val regular: Typeface? = runCatching { context.resources.getFont(R.font.readex_regular) }.getOrNull()
     private val medium: Typeface? = runCatching { context.resources.getFont(R.font.readex_medium) }.getOrNull()
     private val semibold: Typeface? = runCatching { context.resources.getFont(R.font.readex_semibold) }.getOrNull()
@@ -230,7 +241,7 @@ internal class Overlays(private val context: Context) {
     private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
 
     private companion object {
-        val CURTAIN = Color.parseColor("#F70E0D0C")
+        val CURTAIN = Color.parseColor("#FF0E0D0C") // fully opaque: nothing of the app shows through
         val SURFACE = Color.parseColor("#FF1B1A18")
         val SURFACE_2 = Color.parseColor("#FF262421")
         val TEXT = Color.parseColor("#FFF4F1EC")

@@ -52,6 +52,7 @@ class SecretStore(context: Context) {
 
     companion object {
         const val CLAUDE_KEY = "claude_api_key"
+        const val GROQ_KEY = "groq_api_key"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "genesis_secret_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

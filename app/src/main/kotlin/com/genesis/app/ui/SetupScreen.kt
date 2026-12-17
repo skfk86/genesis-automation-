@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,13 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,24 +91,10 @@ fun SetupScreen(onDone: () -> Unit) {
                     )
                 }
                 else -> {
-                    var key by remember { mutableStateOf("") }
-                    val store = remember { SecretStore(context) }
-                    var saved by remember { mutableStateOf(store.has(SecretStore.CLAUDE_KEY)) }
                     IconTile("AI")
                     Title("الذكاء الاصطناعي (اختياري)")
-                    Body("أفهم الأوامر الأساسية بدون إنترنت. إن أضفت مفتاح Claude الخاص بك (BYOK) سأفهم الأوامر الحرة وألخّص المحادثات. يُحفظ المفتاح مشفّراً على هاتفك فقط، ويُرسل نص الأمر أو المحادثة إلى Claude فقط عند الحاجة.")
-                    if (saved) StatusLine(true, "المفتاح محفوظ")
-                    Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(18.dp)).padding(16.dp)) {
-                        if (key.isEmpty()) Text("الصق مفتاح Claude API هنا", color = Calm.Muted, fontSize = 14.sp)
-                        BasicTextField(
-                            value = key, onValueChange = { key = it.trim() }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp),
-                            cursorBrush = SolidColor(Calm.Accent),
-                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "مفتاح Claude API" },
-                        )
-                    }
-                    if (key.isNotBlank()) Secondary("حفظ المفتاح") { store.put(SecretStore.CLAUDE_KEY, key); key = ""; saved = true }
+                    Body("أفهم الأوامر الأساسية بدون إنترنت. إن أضفت مفتاحك الخاص (BYOK) من Groq أو Claude سأفهم الأوامر الحرة وألخّص المحادثات. يُحفظ المفتاح مشفّراً على هاتفك فقط، ويُرسل نص الأمر أو المحادثة إلى المزوّد الذي اخترته فقط عند الحاجة. الإرسال يبقى دائماً بموافقتك.")
+                    AiKeySection()
                 }
             }
         }
