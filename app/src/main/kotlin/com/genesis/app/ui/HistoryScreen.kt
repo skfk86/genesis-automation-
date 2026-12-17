@@ -70,18 +70,9 @@ fun HistoryScreen(onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("سجل المهام", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                val ok = entries.count { it.status == "DONE" }
-                Text("${entries.size} مهمة · نجح $ok", color = Calm.Muted, fontSize = 13.sp)
-            }
+        val ok = entries.count { it.status == "DONE" }
+        ScreenHeader("سجل المهام", "${entries.size} مهمة · نجح $ok", onBack = onBack,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             if (entries.isNotEmpty()) {
                 Text(
                     if (confirmClear) "تأكيد المسح" else "مسح",
@@ -157,9 +148,10 @@ private fun EntryCard(e: ActivityEntry, zone: ZoneId) {
             Text((if (e.scheduled) "⏰ " else "") + time, color = Calm.Muted, fontSize = 12.sp)
         }
         Text(e.request, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = if (open) 6 else 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            e.result, color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
-            maxLines = if (open) 30 else 2, overflow = TextOverflow.Ellipsis,
+        if (open) MarkdownText(e.result, color = Calm.Muted, fontSize = 13)
+        else Text(
+            com.genesis.extensions.Markdown.plain(e.result), color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
 }

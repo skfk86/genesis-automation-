@@ -77,19 +77,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Header
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("الإعدادات", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
-                Text(if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة", color = if (ready == 3) Calm.Accent else Calm.Amber, fontSize = 13.sp)
-            }
-        }
+        val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
+        ScreenHeader(
+            "الإعدادات", if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة",
+            subtitleColor = if (ready == 3) Calm.Accent else Calm.Amber, onBack = onBack,
+        )
 
         // A new version (or an update in progress) goes first, so the chat banner lands right on it.
         val updateOnTop = com.genesis.app.update.Updater.available != null
@@ -282,7 +274,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = Calm.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
+    SectionTitle(text)
 }
 
 @Composable

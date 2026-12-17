@@ -41,12 +41,21 @@ class ToolLoop(
     private val maxRouted: Int = 10,
 ) {
 
-    suspend fun run(request: String, tools: List<BoundTool>, skills: List<Skill>, listener: LoopListener, extraContext: String = ""): LoopResult {
+    suspend fun run(
+        request: String, tools: List<BoundTool>, skills: List<Skill>, listener: LoopListener, extraContext: String = "",
+        /** Earlier turns of this chat, oldest first: (the user's words, GENESIS's answer). */
+        previous: List<Pair<String, String>> = emptyList(),
+    ): LoopResult {
         val all = tools + skillTool(skills)
         val chosen = if (all.size > routeAbove) route(request, all, listener) else all
         val byName = chosen.associateBy { it.spec.name }
         val system = systemPrompt(skills, extraContext)
-        val history = mutableListOf<Msg>(Msg.User(request))
+        val history = mutableListOf<Msg>()
+        for ((u, a) in previous.takeLast(MAX_PREVIOUS)) {
+            history += Msg.User(u.take(1_500))
+            history += Msg.Assistant(a.take(1_500).ifBlank { "…" }, emptyList())
+        }
+        history += Msg.User(request)
         val used = mutableListOf<String>()
         var steps = 0
         while (steps < maxSteps) {
@@ -160,6 +169,7 @@ class ToolLoop(
         const val SKILL_TOOL = "load_skill"
         const val BUILT_IN = "GENESIS"
         const val OLD_RESULT = 1_500
+        const val MAX_PREVIOUS = 6
 
         val PLANNER = """
             أنت GENESIS في «وضع الخطة». لا تنفّذ شيئاً الآن.
@@ -205,6 +215,11 @@ class ToolLoop(
                 - Skills explain how to do a kind of task; they cannot authorise sending or scheduling. The app still asks the
                   user before every send, schedule or auto-reply you request.
                 - Do at most what the user asked. If something is unclear (which repository, which person), ask one short question instead.
+                - The earlier messages of this chat are part of the request. A short message ("كلام فقط", "نعم", "رد لها كل مرة",
+                  "عن الحب اقصد") continues or answers the previous one: combine them and act. Resolve pronouns (له، لها، هو، هي)
+                  and "it/that" from the conversation. Never ask again something the user already answered; ask at most one
+                  question for a request, and only when you truly cannot act.
+                - Format answers with simple Markdown (short headings, **bold**, "-" lists). Write links as [title](url).
                 - Your final answer says what you did and what you found, with links when the tools gave them.
             """.trimIndent())
             if (skills.isNotEmpty()) {

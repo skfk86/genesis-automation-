@@ -128,18 +128,7 @@ fun ExtensionsScreen(onBack: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("المهارات والموصلات", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                Text("قدرات جديدة لوكيلك بضغطة واحدة", color = Calm.Muted, fontSize = 13.sp)
-            }
-        }
+        ScreenHeader("المهارات والموصلات", "قدرات جديدة لوكيلك بضغطة واحدة", onBack = onBack)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Stat(arabic(connectors.count { it.enabled }.toLong()), "موصلات", Modifier.weight(1f))
@@ -621,7 +610,7 @@ private fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = Calm.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+    SectionTitle(text)
 }
 
 @Composable

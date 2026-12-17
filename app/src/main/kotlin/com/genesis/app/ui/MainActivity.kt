@@ -6,6 +6,7 @@ import kotlinx.serialization.builtins.serializer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -120,7 +121,20 @@ private fun AppRoot() {
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
     // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
     androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
-    when (screen) {
+    // Screens slide in from the reading side and fade, so moving between them feels like one app.
+    androidx.compose.animation.AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            val forward = targetState.ordinal > initialState.ordinal
+            val enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { w -> if (forward) -w / 5 else w / 5 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220))
+            val exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
+            enter togetherWith exit
+        },
+        label = "screen",
+    ) { current ->
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Calm.Bg)) {
+    when (current) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
         Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
         Screen.SETTINGS -> {
@@ -136,5 +150,7 @@ private fun AppRoot() {
             BackHandler { screen = Screen.SETTINGS }
             HistoryScreen(onBack = { screen = Screen.SETTINGS })
         }
+    }
+    }
     }
 }

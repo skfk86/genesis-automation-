@@ -153,3 +153,18 @@ class WebToolsTest {
         assertTrue(WebTools.read(fake(""), "http://a.com").isError)
     }
 }
+
+class ContextTest {
+    @Test fun previousTurnsReachTheModel() = kotlinx.coroutines.test.runTest {
+        var seen: List<Msg> = emptyList()
+        val model = object : ToolChatModel {
+            override val label = "t"
+            override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn { seen = history.toList(); return ModelTurn("تم", emptyList()) }
+        }
+        val l = object : LoopListener { override suspend fun approve(tool: ToolSpec, args: kotlinx.serialization.json.JsonObject) = true }
+        ToolLoop(model).run("كلام فقط", emptyList(), emptyList(), l, previous = listOf("اكتب ملاحظات في Notion عن الحب" to "هل تريد نصاً أم جدولاً؟"))
+        assertEquals(3, seen.size)
+        assertEquals("اكتب ملاحظات في Notion عن الحب", (seen[0] as Msg.User).text)
+        assertEquals("كلام فقط", (seen[2] as Msg.User).text)
+    }
+}

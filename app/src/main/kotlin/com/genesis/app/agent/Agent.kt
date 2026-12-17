@@ -94,6 +94,8 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     /** Set while the agent waits for "yes / no" inside the chat (sends from a notification). */
     var approval by mutableStateOf<((Boolean) -> Unit)?>(null)
     var approveLabel by mutableStateOf("نعم، أرسل")
+    /** The agent loop ended this reply with a question to the person. */
+    var asked = false
     /** Tappable answers: (label shown, command sent when tapped). */
     val choices = mutableStateListOf<Pair<String, String>>()
 }
@@ -269,7 +271,7 @@ class Agent(private val appContext: Context) {
                 job = null
                 reply.endedAt = System.currentTimeMillis()
                 ChatHistory.save(appContext, items)
-                if (scheduled) Notices.scheduledDone(appContext, typed, reply.text, reply.status ?: Status.DONE)
+                if (scheduled) Notices.scheduledDone(appContext, typed, com.genesis.extensions.Markdown.plain(reply.text), reply.status ?: Status.DONE)
                 ActivityLog.add(appContext, ActivityEntry(
                     at = System.currentTimeMillis(), request = text,
                     status = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }.name,
@@ -299,6 +301,32 @@ class Agent(private val appContext: Context) {
         )
     }
 
+    /**
+     * The chat so far, as (what the person wrote, what GENESIS answered), oldest first, without the
+     * request being answered now. Only the last half hour: an old topic should not steer a new one.
+     */
+    private fun previousTurns(current: ChatItem): List<Pair<String, String>> {
+        val since = System.currentTimeMillis() - 30 * 60_000L
+        val out = mutableListOf<Pair<String, String>>()
+        val list = items.toList()
+        for (i in list.indices) {
+            val u = list[i]
+            if (!u.fromUser || u.startedAt < since) continue
+            val a = list.getOrNull(i + 1)?.takeIf { !it.fromUser } ?: continue
+            if (a === current) break
+            out += u.text to a.text
+        }
+        return out.takeLast(6)
+    }
+
+    /** The agent's previous answer (just before [current]) was a question, so this message answers it. */
+    private fun answersAgent(current: ChatItem): Boolean {
+        val list = items.toList()
+        val i = list.indexOfFirst { it === current }
+        val prev = list.getOrNull(i - 2)?.takeIf { !it.fromUser } ?: return false
+        return prev.asked && System.currentTimeMillis() - prev.startedAt < 15 * 60_000L
+    }
+
     private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean, tools: Boolean = true, plan: Boolean = false) {
         // From the agent loop (tools == false), the model chose this command, maybe after reading someone
         // else's message, a web page or a connector result: anything that acts outside the app asks.
@@ -306,7 +334,8 @@ class Agent(private val appContext: Context) {
         if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply, confirm = fromLoop) }
         // Anything the offline parser is not sure of goes to the agent loop (it plans with the phone's
         // own commands, plus any connectors and skills), whenever the person added an AI key.
-        if (tools && !GREETING.matches(text) && (plan || !offlineSure(text))) {
+        // A short follow-up to a question the agent just asked ("كلام فقط", "نعم، رد لها") also goes back to it.
+        if (tools && !GREETING.matches(text) && (plan || !offlineSure(text) || answersAgent(reply))) {
             toolModel()?.let { return runWithTools(text, reply, it, plan) }
         }
         val u = understand(text, reply)
@@ -316,6 +345,8 @@ class Agent(private val appContext: Context) {
             return
         }
         val command = Followups.resolve(withAliases(u.command), Prefs.lastContact(appContext), Prefs.lastMessage(appContext)) ?: run {
+            // "رد لها" with no contact handled yet: the chat itself may say who (the agent reads it).
+            if (tools) toolModel()?.let { return runWithTools(text, reply, it) }
             reply.text = "لمن تقصد؟ لم أتعامل مع أحد بعد. اكتب الاسم، مثلاً: أرسل لأحمد: مرحبا"
             reply.status = Status.NEEDS_YOU
             return
@@ -1005,7 +1036,7 @@ class Agent(private val appContext: Context) {
             context += "\n\nThe owner approved this plan. Follow it; tools that need approval still ask:\n$written"
         }
         val result = try {
-            loop.run(text, connectorTools + phone, skills, listener, context)
+            loop.run(text, connectorTools + phone, skills, listener, context, previous = previousTurns(reply))
         } catch (e: ModelException) {
             reply.text = e.userMessage
             reply.status = Status.FAILED
@@ -1013,6 +1044,7 @@ class Agent(private val appContext: Context) {
         }
         reply.text = result.text + if (errors.isNotEmpty()) "\n\n⚠️ موصلات لم تعمل الآن: ${errors.joinToString("؛ ")}" else ""
         reply.status = if (result.stopped) Status.STOPPED else Status.DONE
+        reply.asked = !result.stopped && result.text.trimEnd().let { it.endsWith("؟") || it.endsWith("?") }
     }
 
     private fun whatsAppPackage(): String? = listOf(WhatsAppRecipes.PACKAGE, WhatsAppRecipes.BUSINESS_PACKAGE)
