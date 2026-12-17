@@ -152,7 +152,9 @@ object AutoReply {
         scope.launch {
             val ai = Agent.get(context).aiModel()
             val text = if (ai != null) {
-                runCatching { ai.autoReply(session.owner, title, history) }.getOrNull()?.takeIf { it.isNotBlank() }
+                runCatching { ai.autoReply(session.owner, title, history) }
+                    .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}") }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
             } else null
             val body = text ?: if (session.sent == 0) "${session.owner} مشغول الآن وسيرد عليك قريباً." else return@launch
             val full = PREFIX + body

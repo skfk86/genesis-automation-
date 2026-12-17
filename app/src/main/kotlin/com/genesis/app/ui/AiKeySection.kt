@@ -31,7 +31,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import com.genesis.app.agent.Agent
+import com.genesis.app.ai.AiException
 import com.genesis.app.security.SecretStore
+import com.genesis.automation.ui.AgentCommand
+import kotlinx.coroutines.launch
 
 /** The AI providers the user can bring a key for. Only one is active at a time. */
 internal enum class AiProvider(val label: String, val secret: String, val keyUrl: String, val note: String) {
@@ -91,6 +96,24 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
         if (key.isNotBlank()) Secondary("حفظ المفتاح") {
             AiProvider.entries.forEach { store.put(it.secret, if (it == chosen) key else null) }
             key = ""; active = chosen; onChanged()
+        }
+        if (active != null) {
+            val scope = rememberCoroutineScope()
+            var testing by remember { mutableStateOf(false) }
+            var result by remember { mutableStateOf<String?>(null) }
+            Secondary(if (testing) "أختبر…" else "اختبار المفتاح") {
+                if (testing) return@Secondary
+                testing = true; result = null
+                scope.launch {
+                    val ai = Agent.get(context).aiModel()
+                    result = if (ai == null) "لا يوجد مفتاح محفوظ." else runCatching { ai.understand("أرسل لأحمد: مرحبا") }.fold(
+                        onSuccess = { c -> if (c is AgentCommand.SendMessage) "✓ يعمل. فهم الأمر التجريبي بشكل صحيح." else "اتصل لكن الرد لم يكن مفهوماً: $c" },
+                        onFailure = { e -> "✗ " + ((e as? AiException)?.userMessage ?: "${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}") },
+                    )
+                    testing = false
+                }
+            }
+            result?.let { Text(it, color = if (it.startsWith("✓")) Calm.Accent else Calm.Danger, fontSize = 13.sp) }
         }
         if (active != null) Secondary("حذف المفتاح") {
             AiProvider.entries.forEach { store.put(it.secret, null) }

@@ -17,7 +17,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 
 /** An AI failure with a short Arabic explanation for the user. */
-class AiException(val userMessage: String, cause: Throwable? = null) : Exception(userMessage, cause)
+class AiException(val userMessage: String, cause: Throwable? = null, val apiCode: String? = null) : Exception(userMessage, cause)
 
 /**
  * Groq (very fast inference) with the user's own key, through its OpenAI-compatible
@@ -25,8 +25,15 @@ class AiException(val userMessage: String, cause: Throwable? = null) : Exception
  */
 class GroqModel(private val apiKey: String, private val model: String = DEFAULT_MODEL) : PromptedModel() {
 
-    override suspend fun ask(system: String, user: String, maxTokens: Long, json: Boolean): String = withContext(Dispatchers.IO) {
-        val body = requestBody(model, system, user, maxTokens, json)
+    override suspend fun ask(system: String, user: String, maxTokens: Long, json: Boolean): String = try {
+        call(requestBody(model, system, user, maxTokens, json))
+    } catch (e: AiException) {
+        // JSON mode rejects an answer that is not valid JSON (400 json_validate_failed): retry once
+        // without it; the command parser still finds the JSON object in plain text.
+        if (json && e.apiCode == "json_validate_failed") call(requestBody(model, system, user, maxTokens, false)) else throw e
+    }
+
+    private suspend fun call(body: String): String = withContext(Dispatchers.IO) {
         val conn = (URI(ENDPOINT).toURL().openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10_000
@@ -38,12 +45,16 @@ class GroqModel(private val apiKey: String, private val model: String = DEFAULT_
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            if (code !in 200..299) throw AiException(errorMessage(code))
+            if (code !in 200..299) {
+                val err = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull().orEmpty()
+                val (apiCode, apiMessage) = apiError(err)
+                throw AiException(errorMessage(code, apiMessage), apiCode = apiCode)
+            }
             parseAnswer(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
         } catch (e: AiException) {
             throw e
         } catch (e: java.io.IOException) {
-            throw AiException("تعذّر الوصول إلى Groq. تأكد من الإنترنت.", e)
+            throw AiException("تعذّر الوصول إلى Groq (${e.javaClass.simpleName}). تأكد من الإنترنت.", e)
         } finally {
             conn.disconnect()
         }
@@ -78,13 +89,24 @@ class GroqModel(private val apiKey: String, private val model: String = DEFAULT_
             return text
         }
 
-        fun errorMessage(code: Int): String = when (code) {
-            401, 403 -> "مفتاح Groq غير صالح. أضف مفتاحاً جديداً من الإعدادات."
-            404 -> "النموذج غير متاح في Groq حالياً."
-            413 -> "النص طويل جداً على Groq."
-            429 -> "تجاوزت حد الاستخدام في Groq. انتظر دقيقة ثم أعد المحاولة."
-            in 500..599 -> "خدمة Groq متعطلة مؤقتاً. حاول بعد قليل."
-            else -> "خطأ من Groq (رمز $code)."
+        /** Groq errors look like {"error":{"message":"…","type":"…","code":"…"}}. */
+        fun apiError(raw: String): Pair<String?, String?> = runCatching {
+            val e = Json.parseToJsonElement(raw).jsonObject["error"]!!.jsonObject
+            e["code"]?.jsonPrimitive?.contentOrNull to e["message"]?.jsonPrimitive?.contentOrNull
+        }.getOrDefault(null to raw.take(200).ifBlank { null })
+
+        fun errorMessage(code: Int, apiMessage: String? = null): String {
+            val why = when (code) {
+                401 -> "مفتاح Groq غير صالح أو محذوف. انسخ مفتاحاً جديداً من console.groq.com/keys."
+                403 -> "رفضت Groq الطلب (403). غالباً الخدمة غير متاحة من بلدك أو شبكتك، أو الحساب مقيّد."
+                404 -> "النموذج غير متاح في Groq حالياً."
+                413 -> "النص طويل جداً على Groq."
+                429 -> "تجاوزت حد الاستخدام في Groq. انتظر دقيقة ثم أعد المحاولة."
+                in 500..599 -> "خدمة Groq متعطلة مؤقتاً. حاول بعد قليل."
+                else -> "خطأ من Groq (رمز $code)."
+            }
+            return if (apiMessage.isNullOrBlank()) why else "$why\nرسالة Groq: ${apiMessage.take(160)}"
+        }
         }
     }
 }

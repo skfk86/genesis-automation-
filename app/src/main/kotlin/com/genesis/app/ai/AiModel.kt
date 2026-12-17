@@ -116,7 +116,11 @@ class ClaudeModel(private val apiKey: String) : PromptedModel() {
             .system(system)
             .addUserMessage(user)
             .build()
-        val response = client.messages().create(params)
+        val response = try {
+            client.messages().create(params)
+        } catch (e: Exception) {
+            throw AiException("تعذّر الاتصال بـ Claude (${e.javaClass.simpleName}): ${e.message.orEmpty().take(160)}", e)
+        }
         val text = response.content().mapNotNull { b -> b.text().orElse(null)?.text() }.joinToString("").trim()
         check(text.isNotEmpty()) { "empty answer (stop_reason=${response.stopReason().orElse(null)})" }
         text
