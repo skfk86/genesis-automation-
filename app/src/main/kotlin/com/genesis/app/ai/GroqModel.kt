@@ -107,6 +107,5 @@ class GroqModel(private val apiKey: String, private val model: String = DEFAULT_
             }
             return if (apiMessage.isNullOrBlank()) why else "$why\nرسالة Groq: ${apiMessage.take(160)}"
         }
-        }
     }
 }
