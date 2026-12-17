@@ -131,3 +131,25 @@ class CompactTest {
         assertEquals(5_000, (h[2] as Msg.Results).results.single().second.text.length)
     }
 }
+
+class WebToolsTest {
+    private fun fake(body: String, type: String = "text/html") = HttpTransport { _, _, _, _ ->
+        HttpResponse(200, mapOf("content-type" to type), body.reader().buffered())
+    }
+
+    @Test fun searchParsesResults() {
+        val html = """<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=x">Example <b>A</b></a>
+            <a class="result__snippet" href="x">First &amp; best</a></div>
+            <div><a class="result__a" href="https://b.org/">B</a><div class="result__snippet">Second</div></div>"""
+        val r = WebTools.search(fake(html), "test").text
+        assertTrue(r.contains("Example A\nhttps://example.com/a\nFirst & best"))
+        assertTrue(r.contains("B\nhttps://b.org/\nSecond"))
+    }
+
+    @Test fun readPageStripsHtmlAndBlocksPrivate() {
+        val r = WebTools.read(fake("<html><title>T</title><script>x()</script><p>Hello</p><p>World</p></html>"), "https://a.com")
+        assertEquals("# T\nHello\nWorld", r.text)
+        assertTrue(WebTools.read(fake(""), "https://192.168.1.1/x").isError)
+        assertTrue(WebTools.read(fake(""), "http://a.com").isError)
+    }
+}

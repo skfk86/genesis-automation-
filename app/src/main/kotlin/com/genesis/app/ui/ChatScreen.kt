@@ -157,6 +157,26 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             Text(err, color = Calm.Amber, fontSize = 12.sp, modifier = Modifier.padding(start = 26.dp, end = 26.dp, bottom = 6.dp))
         }
         val focused = voice.listening
+        val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { agent.attach(it) } }
+        agent.attachment?.let { file ->
+            Row(
+                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Calm.Surface2).border(1.dp, Calm.Accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph(if (file.isImage) AppIcons.IMAGE else AppIcons.CLIP, Calm.Accent, 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(file.name, color = Calm.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).clickable { agent.clearAttachment() }.semantics { contentDescription = "إزالة المرفق" },
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(AppIcons.CLOSE, Calm.Muted, 16.dp) }
+            }
+            if (input.isEmpty()) Text("اكتب لمن أرسله، مثلاً: أرسلها لأحمد: تفضل", color = Calm.Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp))
+        }
         Row(
             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp).fillMaxWidth()
                 .background(Calm.Surface2, RoundedCornerShape(28.dp))
@@ -164,6 +184,11 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
+            if (!agent.busy) Box(
+                Modifier.size(46.dp).clip(CircleShape).clickable { pickFile.launch(arrayOf("*/*")) }
+                    .semantics { contentDescription = "إرفاق صورة أو ملف" },
+                contentAlignment = Alignment.Center,
+            ) { Glyph(AppIcons.CLIP, Calm.Muted, 22.dp) }
             Box(Modifier.weight(1f).heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                 if (input.isEmpty()) Text(
                     when { agent.busy -> "أعمل على طلبك…"; voice.listening -> "أستمع… تكلّم الآن"; else -> "اكتب أمرك أو اضغط الميكروفون" },

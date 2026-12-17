@@ -204,6 +204,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                 color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
             )
             Divider()
+            var web by remember { mutableStateOf(Prefs.webTools(context)) }
+            Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
+            Text("يبحث الوكيل ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
+                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Divider()
             Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text("يتبعها الوكيل في كل طلب وفي الرد التلقائي. مثلاً: أنا من السودان، أخاطب الناس بلطف، أبوي اسمه في الهاتف «الوالد».",
                 color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)

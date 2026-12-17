@@ -58,6 +58,9 @@ internal object Prefs {
     fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
     fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
     /** Plan mode (like OpenCode's plan agent): show the plan and wait for "go" before doing anything. */
+    /** The agent may search the web and read pages (read-only). On by default. */
+    fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
+    fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
     fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
     fun setPlanMode(c: Context, on: Boolean) = p(c).edit().putBoolean("plan_mode", on).apply()
     /** Standing instructions the agent follows every time (like OpenCode's AGENTS.md). */

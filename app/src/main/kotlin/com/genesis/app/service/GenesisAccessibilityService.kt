@@ -155,7 +155,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
-        is UiOp.LaunchApp -> launch(op.packageName, op.fresh, op.uri)
+        is UiOp.LaunchApp -> op.share?.let { share(op.packageName, it) } ?: launch(op.packageName, op.fresh, op.uri)
     }
 
     private suspend fun tap(target: UiElement): OpResult {
@@ -181,6 +181,19 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         val x = dm.widthPixels / 2f
         val (y1, y2) = if (dir == ScrollDirection.FORWARD) dm.heightPixels * 0.7f to dm.heightPixels * 0.3f else dm.heightPixels * 0.3f to dm.heightPixels * 0.7f
         return OpResult(gestureSwipe(x, y1, x, y2, 350), "swipe gesture")
+    }
+
+    /** Android's share to [pkg] with one file (and, for WhatsApp, the chat's number as "jid"). */
+    private fun share(pkg: String, s: com.genesis.automation.ui.ShareSpec): OpResult {
+        val uri = android.net.Uri.parse(s.uri)
+        val intent = Intent(Intent.ACTION_SEND).setPackage(pkg).setType(s.mime)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        s.jid?.let { intent.putExtra("jid", it) }
+        s.caption?.takeIf { it.isNotBlank() }?.let { intent.putExtra(Intent.EXTRA_TEXT, it) }
+        runCatching { grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        return runCatching { startActivity(intent); OpResult(true, "shared") }
+            .getOrElse { OpResult(false, it.message ?: "share failed") }
     }
 
     private fun launch(pkg: String, fresh: Boolean, uri: String? = null): OpResult {

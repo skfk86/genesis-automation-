@@ -171,6 +171,8 @@ class ToolLoop(
         fun stepLabel(t: ToolSpec): String = when {
             t.name == SKILL_TOOL -> "أقرأ تعليمات المهارة"
             t.source == BUILT_IN -> "أنفّذ على الهاتف"
+            t.name == "web_search" && t.source == WebTools.SOURCE -> "أبحث في الإنترنت"
+            t.name == "read_page" && t.source == WebTools.SOURCE -> "أقرأ صفحة من الإنترنت"
             else -> "${t.source}: ${t.originalName.replace('_', ' ')}"
         }
 
