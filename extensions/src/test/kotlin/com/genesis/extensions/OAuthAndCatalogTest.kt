@@ -101,3 +101,18 @@ class OAuthAndCatalogTest {
         assertTrue(Catalog.connectors.all { it.url.startsWith("https://") && it.auth.isNotEmpty() })
     }
 }
+
+class CommandsTest {
+    @Test fun expandsSavedCommands() {
+        val cmds = mapOf("صباح" to "ماذا فاتني؟ ثم لخص مهامي", "ترجم" to "ترجم إلى الإنجليزية: {النص}", "gh" to "Issues in \$ARGUMENTS")
+        kotlin.test.assertEquals("ماذا فاتني؟ ثم لخص مهامي", Commands.expand("/صباح", cmds))
+        kotlin.test.assertEquals("ترجم إلى الإنجليزية: كيف حالك", Commands.expand("/ترجم كيف حالك", cmds))
+        kotlin.test.assertEquals("Issues in a/b", Commands.expand("/GH a/b", cmds))
+        kotlin.test.assertEquals(null, Commands.expand("/غير_موجود", cmds))
+        kotlin.test.assertEquals(null, Commands.expand("أرسل لأحمد", cmds))
+        kotlin.test.assertEquals("خطة" to "رتب يومي", Commands.split("/خطة رتب يومي"))
+        kotlin.test.assertTrue(Commands.validName("صباح_الخير"))
+        kotlin.test.assertFalse(Commands.validName("خطة"))
+        kotlin.test.assertFalse(Commands.validName("a b"))
+    }
+}

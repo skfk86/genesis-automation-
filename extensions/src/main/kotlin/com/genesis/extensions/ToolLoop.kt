@@ -88,6 +88,21 @@ class ToolLoop(
         return LoopResult(last?.takeIf { it.isNotBlank() } ?: "توقفتُ بعد $maxSteps خطوات دون إنهاء المهمة.", steps, used)
     }
 
+    /**
+     * Plan mode (like OpenCode's "plan" agent): the model reads the request and the tools it could
+     * use, and writes a short numbered plan. Nothing runs; the person approves the plan first.
+     */
+    suspend fun plan(request: String, tools: List<BoundTool>, skills: List<Skill>, extraContext: String = ""): String {
+        val all = tools + skillTool(skills)
+        val catalog = all.joinToString("\n") { t ->
+            "- ${t.spec.name}${if (t.spec.needsApproval) " (يحتاج موافقة)" else ""}: ${t.spec.description.lineSequence().first().take(110)}"
+        }
+        val skillList = if (skills.isEmpty()) "" else "\n\nالمهارات:\n" + skills.joinToString("\n") { "- ${it.name}: ${it.description.take(110)}" }
+        val text = model.turn(PLANNER + (if (extraContext.isBlank()) "" else "\n\n$extraContext"),
+            listOf(Msg.User("الطلب: $request\n\nالأدوات المتاحة:\n$catalog$skillList")), emptyList(), maxTokens = 700).text.trim()
+        return text.ifBlank { "1. أنفّذ الطلب مباشرة بالأدوات المناسبة." }
+    }
+
     /** Step 0 with many tools: the model reads only names and short descriptions and picks a few. */
     private suspend fun route(request: String, all: List<BoundTool>, listener: LoopListener): List<BoundTool> {
         listener.onStep("أختار الأدوات المناسبة", null)
@@ -126,6 +141,13 @@ class ToolLoop(
     companion object {
         const val SKILL_TOOL = "load_skill"
         const val BUILT_IN = "GENESIS"
+
+        val PLANNER = """
+            أنت GENESIS في «وضع الخطة». لا تنفّذ شيئاً الآن.
+            اكتب خطة قصيرة مرقّمة (من 2 إلى 6 خطوات) بلغة المستخدم، كل خطوة سطر واحد يقول ماذا ستفعل وبأي أداة.
+            ضع علامة ⚠️ على أي خطوة ترسل أو تعدّل أو تحذف شيئاً. إن كان الطلب ناقصاً فاكتب في آخر سطر ما تحتاج معرفته.
+            لا تكتب مقدمة ولا خاتمة، الخطة فقط.
+        """.trimIndent()
 
         fun stepLabel(t: ToolSpec): String = when {
             t.name == SKILL_TOOL -> "أقرأ تعليمات المهارة"

@@ -187,6 +187,60 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             }
         }
 
+        SectionLabel("طريقة عمل الوكيل")
+        var planMode by remember { mutableStateOf(Prefs.planMode(context)) }
+        var instructions by remember { mutableStateOf(Prefs.instructions(context)) }
+        var commands by remember { mutableStateOf(Prefs.commands(context)) }
+        var cmdName by remember { mutableStateOf("") }
+        var cmdText by remember { mutableStateOf("") }
+        Card {
+            Text("قبل تنفيذ الطلبات الحرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Segmented(listOf("نفّذ مباشرة", "اعرض الخطة أولاً"), if (planMode) 1 else 0) { i ->
+                planMode = i == 1; Prefs.setPlanMode(context, planMode)
+            }
+            Text(
+                if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
+                else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            )
+            Divider()
+            Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("يتبعها الوكيل في كل طلب وفي الرد التلقائي. مثلاً: أنا من السودان، أخاطب الناس بلطف، أبوي اسمه في الهاتف «الوالد».",
+                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(14.dp)) {
+                if (instructions.isEmpty()) Text("اكتب تعليماتك هنا…", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(
+                    value = instructions, onValueChange = { instructions = it.take(1500); Prefs.setInstructions(context, instructions) },
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp, lineHeight = 21.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().height(110.dp).semantics { contentDescription = "تعليمات دائمة" },
+                )
+            }
+            Divider()
+            Text("أوامر مختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("احفظ طلباً طويلاً باسم قصير ثم اكتب /الاسم في المحادثة. استخدم {النص} لمكان ما تكتبه بعد الاسم.",
+                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            commands.forEach { (name, template) ->
+                ListRow("/$name\n$template", "حذف") { Prefs.removeCommand(context, name); commands = Prefs.commands(context) }
+            }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (cmdName.isEmpty()) Text("الاسم، مثلاً: صباح", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(value = cmdName, onValueChange = { cmdName = it.trim().removePrefix("/").take(24) }, singleLine = true,
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسم الأمر" })
+            }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (cmdText.isEmpty()) Text("الطلب، مثلاً: ماذا فاتني؟ ثم لخّص أهم 3 أشياء", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(value = cmdText, onValueChange = { cmdText = it.take(600) },
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "نص الأمر" })
+            }
+            val nameOk = com.genesis.extensions.Commands.validName(cmdName)
+            if (cmdName.isNotEmpty() && !nameOk) Text("الاسم كلمة واحدة بلا مسافات (وليس «خطة»).", color = Calm.Danger, fontSize = 12.sp)
+            if (nameOk && cmdText.isNotBlank()) Pill("حفظ الأمر /$cmdName", danger = false) {
+                Prefs.saveCommand(context, cmdName, cmdText); commands = Prefs.commands(context); cmdName = ""; cmdText = ""
+            }
+        }
+
         SectionLabel("الأسماء المختصرة والمهام")
         var aliases by remember { mutableStateOf(Prefs.aliases(context)) }
         var scheduled by remember { mutableStateOf(Scheduler.all(context)) }

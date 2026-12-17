@@ -54,6 +54,27 @@ internal object Prefs {
     /** Dialect of AI auto-replies: Sudanese by default (the owner's own), plain Arabic, or the contact's. */
     fun replyDialect(c: Context) = p(c).getString("reply_dialect", null) ?: com.genesis.app.ai.AiModel.DIALECT_SUDANESE
     fun setReplyDialect(c: Context, d: String) = p(c).edit().putString("reply_dialect", d).apply()
+    /** The model chosen for an AI provider (by enum name); null = its default. */
+    fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
+    fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
+    /** Plan mode (like OpenCode's plan agent): show the plan and wait for "go" before doing anything. */
+    fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
+    fun setPlanMode(c: Context, on: Boolean) = p(c).edit().putBoolean("plan_mode", on).apply()
+    /** Standing instructions the agent follows every time (like OpenCode's AGENTS.md). */
+    fun instructions(c: Context): String = p(c).getString("instructions", null).orEmpty()
+    fun setInstructions(c: Context, text: String) = p(c).edit().putString("instructions", text.take(1500)).apply()
+    /** Saved short commands: "/name" -> the request it stands for. */
+    fun commands(c: Context): Map<String, String> = runCatching {
+        kotlinx.serialization.json.Json.decodeFromString(ALIASES, p(c).getString("commands", null) ?: "{}")
+    }.getOrDefault(emptyMap())
+    fun saveCommand(c: Context, name: String, template: String) {
+        val m = commands(c).toMutableMap().apply { put(name.trim().removePrefix("/"), template.trim()) }
+        p(c).edit().putString("commands", kotlinx.serialization.json.Json.encodeToString(ALIASES, m.toMap())).apply()
+    }
+    fun removeCommand(c: Context, name: String) {
+        val m = commands(c) - name
+        p(c).edit().putString("commands", kotlinx.serialization.json.Json.encodeToString(ALIASES, m)).apply()
+    }
     private val ALIASES = MapSerializer(String.serializer(), String.serializer())
     /** Short names: "أبوي" -> the contact as saved in WhatsApp. */
     /** The last person (and message) handled, for "أرسل لها مرة أخرى". Stays on the phone. */

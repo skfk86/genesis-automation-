@@ -171,7 +171,7 @@ object AutoReply {
         scope.launch {
             val ai = Agent.get(context).aiModel()
             val text = if (ai != null) {
-                runCatching { ai.autoReply(session.owner, title, history.toList(), session.style, com.genesis.app.ui.Prefs.replyDialect(context)) }
+                runCatching { ai.autoReply(session.owner, title, history.toList(), listOfNotNull(com.genesis.app.ui.Prefs.instructions(context).ifBlank { null }, session.style).joinToString("\n").ifBlank { null }, com.genesis.app.ui.Prefs.replyDialect(context)) }
                     .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}", failed = true) }
                     .getOrNull()?.takeIf { it.isNotBlank() }
             } else null

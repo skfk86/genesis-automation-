@@ -185,4 +185,30 @@ class ExtensionsTest {
         assertEquals("my_server__get_file_contents", ToolNames.make("My Server", "get.file-contents".replace('.', '_').replace('-', '_')))
         assertTrue(ToolNames.make("خادمي", "x").matches(Regex("[A-Za-z0-9_-]+")))
     }
+
+    @Test fun perToolPermissions() = runTest {
+        val server = FakeMcpServer(sse = false)
+        val client = McpClient("https://x/mcp", Connectors.authHeaders("k"), server)
+        val tools = client.listTools()
+        val cfg = ConnectorConfig("1", "GitHub", "https://x",
+            permissions = mapOf("create_issue" to Permission.ALLOW, "list_issues" to Permission.ASK))
+        val b = Connectors.bind(cfg, client, tools).associateBy { it.spec.originalName }
+        assertTrue(b.getValue("list_issues").spec.needsApproval)
+        assertFalse(b.getValue("create_issue").spec.needsApproval)
+        val denied = Connectors.bind(cfg.copy(permissions = mapOf("create_issue" to Permission.DENY)), client, tools)
+        assertEquals(listOf("list_issues"), denied.map { it.spec.originalName })
+    }
+
+    @Test fun planModeRunsNothing() = runTest {
+        var ran = false
+        val tool = BoundTool(ToolSpec("gh__create", "Create", buildJsonObject { put("type", "object") }, needsApproval = true, source = "GitHub", originalName = "create")) {
+            ran = true; ToolResult("x")
+        }
+        val model = ScriptedModel(ModelTurn("1. أنشئ Issue ⚠️", emptyList()))
+        val plan = ToolLoop(model).plan("أنشئ Issue", listOf(tool), emptyList())
+        assertEquals("1. أنشئ Issue ⚠️", plan)
+        assertFalse(ran)
+        assertEquals(listOf(emptyList()), model.seenTools)
+        assertTrue((model.seenHistory.single().single() as Msg.User).text.contains("gh__create (يحتاج موافقة)"))
+    }
 }

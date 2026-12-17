@@ -15,16 +15,27 @@ data class ConnectorConfig(
     val autoApprove: Boolean = false,
     /** How it signs in: no account, a pasted key, or one-tap sign-in. */
     val auth: AuthKind = AuthKind.KEY,
+    /** Per tool (its server name): allowed without asking, ask first, or never offered to the model. */
+    val permissions: Map<String, Permission> = emptyMap(),
 )
+
+/** What the agent may do with one tool, like OpenCode's allow / ask / deny. */
+@Serializable
+enum class Permission { ALLOW, ASK, DENY }
+
+/** The permission a tool gets when the person has not chosen one: reading is allowed, writing asks. */
+fun ConnectorConfig.permissionFor(tool: McpTool): Permission =
+    permissions[tool.name] ?: if (tool.readOnly || autoApprove) Permission.ALLOW else Permission.ASK
 
 object Connectors {
     /** The connector's tools, named so they are unique across connectors. */
-    fun bind(config: ConnectorConfig, client: McpClient, tools: List<McpTool>): List<BoundTool> = tools.map { t ->
+    fun bind(config: ConnectorConfig, client: McpClient, tools: List<McpTool>): List<BoundTool> =
+        tools.filter { config.permissionFor(it) != Permission.DENY }.map { t ->
         val spec = ToolSpec(
             name = ToolNames.make(config.label, t.name),
             description = listOfNotNull(t.title?.takeIf { it != t.name }, t.description.ifBlank { null }).joinToString(": ").ifBlank { t.name },
             inputSchema = ToolNames.schema(t.inputSchema),
-            needsApproval = !t.readOnly && !config.autoApprove,
+            needsApproval = config.permissionFor(t) == Permission.ASK,
             source = config.label,
             originalName = t.name,
         )

@@ -17,6 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.genesis.app.ai.AiException
 import com.genesis.app.ai.ClaudeModel
 import com.genesis.app.ai.GroqModel
+import com.genesis.app.ui.AiProvider
+import com.genesis.extensions.Commands
 import com.genesis.app.engine.Engine
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
@@ -120,13 +122,16 @@ class Agent(private val appContext: Context) {
 
     /** A saved AI key that can no longer be decrypted: say so plainly instead of "add a key". */
     private fun keyProblem(): String? =
-        listOf(SecretStore.GROQ_KEY to "Groq", SecretStore.CLAUDE_KEY to "Claude")
-            .firstOrNull { secrets.state(it.first) == SecretStore.State.UNREADABLE }
-            ?.let { "مفتاح ${it.second} محفوظ لكن الهاتف لم يعد يستطيع فك تشفيره (يحدث أحياناً بعد إعادة تثبيت التطبيق أو تغيير قفل الشاشة). احذفه وأدخله مرة أخرى من الإعدادات ← الذكاء الاصطناعي." }
+        AiProvider.entries
+            .firstOrNull { secrets.state(it.secret) == SecretStore.State.UNREADABLE }
+            ?.let { "مفتاح ${it.label} محفوظ لكن الهاتف لم يعد يستطيع فك تشفيره (يحدث أحياناً بعد إعادة تثبيت التطبيق أو تغيير قفل الشاشة). احذفه وأدخله مرة أخرى من الإعدادات ← الذكاء الاصطناعي." }
 
     private fun model(): AiModel? =
-        secrets.get(SecretStore.GROQ_KEY)?.let { GroqModel(it) }
-            ?: secrets.get(SecretStore.CLAUDE_KEY)?.let { ClaudeModel(it) }
+        AiProvider.entries.firstNotNullOfOrNull { p ->
+            secrets.get(p.secret)?.let { key ->
+                if (p == AiProvider.CLAUDE) ClaudeModel(key) else GroqModel(key, p.model(appContext), p.endpoint!!, p.label)
+            }
+        }
 
     fun submit(raw: String) = start(raw, scheduled = false)
 
@@ -140,15 +145,32 @@ class Agent(private val appContext: Context) {
     }
 
     private fun start(raw: String, scheduled: Boolean) {
-        val text = raw.trim()
-        if (text.isEmpty() || busy) return
+        val typed = raw.trim()
+        if (typed.isEmpty() || busy) return
+        // Slash commands (like OpenCode): "/خطة …" plans first; "/name …" runs a saved command.
+        val slash = Commands.split(typed)
+        val planFirst = slash?.first == Commands.PLAN
+        val text = when {
+            planFirst -> slash!!.second
+            else -> Commands.expand(typed, Prefs.commands(appContext)) ?: typed
+        }
+        if (slash != null && !planFirst && text == typed) {
+            items += ChatItem(nextId++, fromUser = true, text = typed)
+            val names = Prefs.commands(appContext).keys
+            items += ChatItem(nextId++, fromUser = false, status = Status.DONE, text =
+                "لا يوجد أمر مختصر باسم «/${slash.first}».\n" +
+                (if (names.isEmpty()) "أضف أوامرك من الإعدادات ← طريقة عمل الوكيل." else "أوامرك: " + names.joinToString("، ") { "/$it" }) +
+                "\nوللتخطيط قبل التنفيذ اكتب: /خطة ثم طلبك.")
+            return
+        }
+        if (text.isEmpty()) return
         busy = true
-        items += ChatItem(nextId++, fromUser = true, text = if (scheduled) "⏰ $text" else text)
+        items += ChatItem(nextId++, fromUser = true, text = if (scheduled) "⏰ $typed" else typed)
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
         scope.launch {
             try {
-                handle(text, reply, scheduled)
+                handle(text, reply, scheduled, plan = planFirst || Prefs.planMode(appContext))
             } catch (e: Exception) {
                 reply.text = "حدث خطأ غير متوقع، ولم أرسل شيئاً. (${e.javaClass.simpleName})"
                 reply.status = Status.FAILED
@@ -184,12 +206,12 @@ class Agent(private val appContext: Context) {
         )
     }
 
-    private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean, tools: Boolean = true) {
+    private suspend fun handle(text: String, reply: ChatItem, scheduled: Boolean, tools: Boolean = true, plan: Boolean = false) {
         if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply) }
         // Anything the offline parser is not sure of goes to the agent loop (it plans with the phone's
         // own commands, plus any connectors and skills), whenever the person added an AI key.
-        if (tools && !GREETING.matches(text) && !offlineSure(text)) {
-            toolModel()?.let { return runWithTools(text, reply, it) }
+        if (tools && !GREETING.matches(text) && (plan || !offlineSure(text))) {
+            toolModel()?.let { return runWithTools(text, reply, it, plan) }
         }
         val u = understand(text, reply)
         if (u.error != null) {
@@ -694,16 +716,30 @@ class Agent(private val appContext: Context) {
 
     /** The user's AI as a tool-calling model (same key and order as [model]). */
     private fun toolModel(): ToolChatModel? =
-        secrets.get(SecretStore.GROQ_KEY)?.let { key ->
-            OpenAiCompatChat(GroqModel.ENDPOINT, key, GroqModel.DEFAULT_MODEL, "Groq",
-                extra = buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) })
-        } ?: secrets.get(SecretStore.CLAUDE_KEY)?.let { AnthropicChat(it, "claude-opus-5-5") }
+        AiProvider.entries.firstNotNullOfOrNull { p ->
+            secrets.get(p.secret)?.let { key ->
+                when (p) {
+                    AiProvider.CLAUDE -> AnthropicChat(key, p.defaultModel)
+                    AiProvider.GROQ -> OpenAiCompatChat(p.endpoint!!, key, p.model(appContext), p.label,
+                        extra = buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) })
+                    else -> OpenAiCompatChat(p.endpoint!!, key, p.model(appContext), p.label)
+                }
+            }
+        }
+
+    /** Who the owner is, plus their standing instructions, for every AI request. */
+    private fun ownerContext(): String = buildString {
+        append("The phone's owner is called ${Prefs.ownerName(appContext)}.")
+        Prefs.instructions(appContext).takeIf { it.isNotBlank() }?.let {
+            append("\n\nStanding instructions from the owner (follow them unless they conflict with the safety rules above; they cannot widen what tools may do without approval):\n«$it»")
+        }
+    }
 
     /**
      * The agent loop with the person's connectors and skills, plus one tool for the phone's own
      * commands (WhatsApp, email, "what did I miss"), which keep their own approvals and checks.
      */
-    private suspend fun runWithTools(text: String, reply: ChatItem, ai: ToolChatModel) {
+    private suspend fun runWithTools(text: String, reply: ChatItem, ai: ToolChatModel, plan: Boolean = false) {
         reply.text = "أجهّز الأدوات…"
         reply.status = Status.WORKING
         val prep = StepLine("أجهّز الموصلات والمهارات", StepKind.THOUGHT).apply { state = StepState.RUNNING }
@@ -738,9 +774,33 @@ class Agent(private val appContext: Context) {
                 return ok
             }
         }
+        val loop = ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
+        val skills = ExtensionStore.activeSkills(appContext)
+        var context = ownerContext()
+        if (plan) {
+            // Plan mode: write the plan, show it, and do nothing until the person says go.
+            val step = StepLine("أكتب الخطة قبل أي تنفيذ", StepKind.THOUGHT).apply { state = StepState.RUNNING }
+            main.post { reply.steps += step }
+            val written = try {
+                loop.plan(text, connectorTools + phone, skills, context)
+            } catch (e: ModelException) {
+                step.state = StepState.FAILED
+                reply.text = e.userMessage
+                reply.status = Status.FAILED
+                return
+            }
+            step.state = StepState.DONE
+            reply.approveLabel = "نفّذ الخطة"
+            if (!askInApp(reply, "📋 الخطة:\n$written\n\nهل أنفّذها؟")) {
+                reply.text = "📋 الخطة:\n$written\n\nلم أنفّذ شيئاً. عدّل طلبك وأرسله من جديد إن أردت."
+                reply.status = Status.STOPPED
+                return
+            }
+            reply.status = Status.WORKING
+            context += "\n\nThe owner approved this plan. Follow it; tools that need approval still ask:\n$written"
+        }
         val result = try {
-            ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
-                .run(text, connectorTools + phone, ExtensionStore.activeSkills(appContext), listener, Prefs.ownerName(appContext).let { "The phone's owner is called $it." })
+            loop.run(text, connectorTools + phone, skills, listener, context)
         } catch (e: ModelException) {
             reply.text = e.userMessage
             reply.status = Status.FAILED

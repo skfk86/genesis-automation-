@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -59,6 +60,9 @@ import com.genesis.extensions.Catalog
 import com.genesis.extensions.ConnectorConfig
 import com.genesis.extensions.ConnectorEntry
 import com.genesis.extensions.McpException
+import com.genesis.extensions.McpTool
+import com.genesis.extensions.Permission
+import com.genesis.extensions.permissionFor
 import com.genesis.extensions.Skill
 import com.genesis.extensions.SkillEntry
 import com.genesis.extensions.SkillException
@@ -379,6 +383,52 @@ private fun ConnectorPanel(config: ConnectorConfig, onChanged: () -> Unit) {
                 }
                 if (config.auth == AuthKind.OAUTH && entry != null) Pill("إعادة الدخول") { Connecting.connect(context, entry, AuthKind.OAUTH) }
                 Pill("إزالة", danger = true) { ExtensionStore.remove(context, config.id); onChanged() }
+            }
+            ToolPermissions(config, onChanged)
+        }
+    }
+}
+
+/** Per-tool permissions, like OpenCode: allowed, ask me, or never offered to the agent. */
+@Composable
+private fun ToolPermissions(config: ConnectorConfig, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    var open by remember(config.id) { mutableStateOf(false) }
+    var tools by remember(config.id) { mutableStateOf<List<McpTool>?>(null) }
+    var error by remember(config.id) { mutableStateOf<String?>(null) }
+    var perms by remember(config.id) { mutableStateOf(config.permissions) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Calm.Surface2).clickable { open = !open }.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(AppIcons.SHIELD, Calm.Accent, 18.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("أذونات الأدوات", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("لكل أداة: مسموح، أو اسألني، أو ممنوع", color = Calm.Muted, fontSize = 12.sp)
+        }
+        Text(if (open) "−" else "+", color = Calm.Accent, fontSize = 20.sp)
+    }
+    if (!open) return
+    LaunchedEffect(config.id) {
+        runCatching { ConnectorHub.tools(context, config) }.fold(
+            onSuccess = { tools = it },
+            onFailure = { error = (it as? McpException)?.userMessage ?: it.javaClass.simpleName },
+        )
+    }
+    error?.let { Text(it, color = Calm.Danger, fontSize = 13.sp) }
+    val list = tools
+    if (list == null && error == null) Text("أجلب قائمة الأدوات…", color = Calm.Muted, fontSize = 13.sp)
+    val choices = listOf(Permission.ALLOW, Permission.ASK, Permission.DENY)
+    list?.forEach { t ->
+        val current = config.copy(permissions = perms).permissionFor(t)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(t.title ?: t.name.replace('_', ' '), color = Calm.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            if (t.description.isNotBlank()) Text(t.description, color = Calm.Muted, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 2)
+            Segmented(listOf("مسموح", "اسألني", "ممنوع"), choices.indexOf(current)) { i ->
+                perms = perms + (t.name to choices[i])
+                ExtensionStore.update(context, config.copy(permissions = perms))
+                onChanged()
             }
         }
     }
