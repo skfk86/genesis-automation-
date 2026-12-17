@@ -143,6 +143,17 @@ class Agent(private val appContext: Context) {
             return
         }
         val command = u.command
+        if (command is AgentCommand.Chat) {
+            reply.text = command.reply
+            reply.status = Status.DONE
+            return
+        }
+        if (command == AgentCommand.Unknown && GREETING.matches(text)) {
+            reply.text = "أهلاً بك 👋 أنا GENESIS، أنفّذ لك أوامر واتساب. مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأمي: وصلت\n• رد على أحمد لمدة ساعة" +
+                if (model() == null) "\n\nلأدردش معك بحرية وأفهم أي صيغة، أضف مفتاح Groq من الإعدادات." else ""
+            reply.status = Status.DONE
+            return
+        }
         if (command == AgentCommand.Unknown) {
             reply.text = "لم أفهم الطلب بشكل مؤكد. جرّب مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأحمد: وصلت\n• افتح واتساب"
             reply.status = Status.NEEDS_YOU
@@ -162,10 +173,12 @@ class Agent(private val appContext: Context) {
             return
         }
         when (command) {
-            is AgentCommand.SendMessage -> send(command, pkg, reply, autoApprove = u.sure && Prefs.autoApprove(appContext))
+            // The user's choice: with "send without asking", no approval card. The engine still opens the
+            // chat only on a unique match and checks the conversation title before typing anything.
+            is AgentCommand.SendMessage -> send(command, pkg, reply, autoApprove = Prefs.autoApprove(appContext))
             is AgentCommand.ReadChat -> read(command, pkg, reply)
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
-            is AgentCommand.AutoReply, AgentCommand.StopAutoReply, AgentCommand.Unknown -> Unit
+            is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.Chat, AgentCommand.Unknown -> Unit
         }
     }
 
@@ -334,6 +347,7 @@ class Agent(private val appContext: Context) {
     }
 
     companion object {
+        private val GREETING = Regex("^(?:مرحبا|مرحباً|مرحبًا|السلام عليكم.*|سلام|هلا|هلا والله|أهلا|اهلا|أهلاً|هاي|صباح الخير|مساء الخير|hi|hello|hey)[!.؟?\\s]*$", RegexOption.IGNORE_CASE)
         @Volatile private var instance: Agent? = null
         fun get(context: Context): Agent = instance ?: synchronized(this) {
             instance ?: Agent(context.applicationContext).also { instance = it }

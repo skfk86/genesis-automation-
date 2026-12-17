@@ -15,6 +15,8 @@ sealed interface AgentCommand {
     /** Answer [contact]'s WhatsApp messages for [minutes] (from the notification, never by navigating). */
     @Serializable data class AutoReply(val contact: String, val minutes: Int) : AgentCommand
     @Serializable data object StopAutoReply : AgentCommand
+    /** Not a WhatsApp action (a greeting, a question): just answer with [reply]. */
+    @Serializable data class Chat(val reply: String) : AgentCommand
     @Serializable data object Unknown : AgentCommand
 }
 
