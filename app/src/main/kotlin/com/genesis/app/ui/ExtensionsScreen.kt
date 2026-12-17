@@ -137,8 +137,8 @@ fun ExtensionsScreen(onBack: () -> Unit) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Stat(arabic(connectors.count { it.enabled }.toLong()), "موصل مفعّل", Modifier.weight(1f))
-            Stat(arabic(skills.count { ExtensionStore.skillEnabled(context, it.name) }.toLong()), "مهارة", Modifier.weight(1f))
+            Stat(arabic(connectors.count { it.enabled }.toLong()), "موصلات", Modifier.weight(1f))
+            Stat(arabic(skills.count { ExtensionStore.skillEnabled(context, it.name) }.toLong()), "مهارات", Modifier.weight(1f))
             Stat(arabic((Catalog.connectors.size + Catalog.skills.size).toLong()), "في المكتبة", Modifier.weight(1f))
         }
 
@@ -167,7 +167,7 @@ private fun Library(installed: List<ConnectorConfig>, skills: List<Skill>, onCha
     val skillNames = skills.map { it.name }.toSet()
     val connectorIds = installed.map { it.id }.toSet()
 
-    Field(query, "ابحث: GitHub، ترجمة، مهام…") { query = it }
+    Field(query, "ابحث: GitHub، ترجمة، مهام…", icon = AppIcons.SEARCH) { query = it }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Filter.entries.forEach { f -> Chip(f.label, f == filter) { filter = f } }
     }
@@ -215,7 +215,7 @@ private fun BundleCard(b: BundleEntry, connectorIds: Set<String>, skillNames: Se
     val done = b.connectors.all { it in connectorIds } && b.skills.all { it in skillNames }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Tile(b.monogram, b.color, big = true)
+            LogoTile(b.id, b.monogram, b.color, 52.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(b.label, color = Calm.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -224,12 +224,12 @@ private fun BundleCard(b: BundleEntry, connectorIds: Set<String>, skillNames: Se
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             b.connectors.mapNotNull { Catalog.connector(it) }.forEach { c ->
-                Tag(c.label, on = c.id in connectorIds) { if (c.id !in connectorIds) onOpenConnector(c.id) }
+                Tag(c.label, on = c.id in connectorIds, logo = c) { if (c.id !in connectorIds) onOpenConnector(c.id) }
             }
             b.skills.mapNotNull { Catalog.skill(it) }.forEach { s -> Tag(s.label, on = s.id in skillNames) {} }
         }
         note?.let { Text(it, color = Calm.Accent, fontSize = 13.sp, lineHeight = 19.sp) }
-        if (done) Text("✓ مثبّتة", color = Calm.Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (done) Added("الحزمة مثبّتة")
         else Primary("تثبيت الحزمة", enabled = true, onClick = onInstall)
     }
 }
@@ -241,20 +241,18 @@ private fun ConnectorCard(e: ConnectorEntry, installed: Boolean, expandedCard: B
     var key by remember(e.id) { mutableStateOf("") }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !installed, onClick = onToggle)) {
-            Tile(e.monogram, e.color)
-            Spacer(Modifier.width(12.dp))
+            LogoTile(e.id, e.monogram, e.color)
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(e.label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(8.dp))
-                    AuthBadge(e.auth.first())
-                }
-                Text(e.about, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(e.label, color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(e.category, color = Calm.Muted, fontSize = 12.sp, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))
-            if (installed) Text("✓ مضاف", color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            if (installed) Added("مضاف")
             else Pill(if (expandedCard) "إغلاق" else "إضافة", onClick = onToggle)
         }
+        Text(e.about, color = Calm.Text.copy(alpha = 0.78f), fontSize = 13.sp, lineHeight = 20.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { e.auth.forEach { AuthBadge(it) } }
         status?.let { (ok, msg) -> Text(msg, color = if (ok) Calm.Accent else Calm.Danger, fontSize = 13.sp, lineHeight = 19.sp) }
         AnimatedVisibility(expandedCard && !installed) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -285,19 +283,16 @@ private fun ConnectorCard(e: ConnectorEntry, installed: Boolean, expandedCard: B
 private fun SkillCard(s: SkillEntry, added: Boolean, onAdd: () -> Unit) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Tile(s.monogram, s.color)
-            Spacer(Modifier.width(12.dp))
+            LogoTile(s.id, s.monogram, s.color)
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(8.dp))
-                    Text(s.category, color = Calm.Muted, fontSize = 11.sp)
-                }
-                Text(s.about, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(s.label, color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(s.category, color = Calm.Muted, fontSize = 12.sp, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))
-            if (added) Text("✓ مضافة", color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium) else Pill("إضافة", onClick = onAdd)
+            if (added) Added("مضافة") else Pill("إضافة", onClick = onAdd)
         }
+        Text(s.about, color = Calm.Text.copy(alpha = 0.78f), fontSize = 13.sp, lineHeight = 20.sp)
     }
 }
 
@@ -321,7 +316,7 @@ private fun Installed(connectors: List<ConnectorConfig>, skills: List<Skill>, on
         val on = ExtensionStore.skillEnabled(context, s.name)
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Tile(entry?.monogram ?: "✦", entry?.color ?: 0xFF5EDBA6)
+                LogoTile(entry?.id, entry?.monogram ?: "✦", entry?.color ?: 0xFF5EDBA6, glyph = if (entry == null) AppIcons.PUZZLE else null)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(entry?.label ?: s.name, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -353,7 +348,7 @@ private fun ConnectorPanel(config: ConnectorConfig, onChanged: () -> Unit) {
     var manage by remember(config.id) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { manage = !manage }) {
         Box {
-            Tile(entry?.monogram ?: config.label.take(2), entry?.color ?: 0xFF7FB2F0)
+            LogoTile(entry?.id, entry?.monogram ?: config.label.take(2), entry?.color ?: 0xFF7FB2F0, glyph = if (entry == null) AppIcons.SERVER else null)
             Box(Modifier.align(Alignment.BottomEnd).size(12.dp).background(Calm.Surface, CircleShape).padding(2.dp)
                 .background(if (!config.enabled) Calm.Muted else if (ok) Calm.Online else Calm.Danger, CircleShape))
         }
@@ -402,7 +397,7 @@ private fun CustomServerSetup(onDone: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-        Tile("+", 0xFF7FB2F0)
+        LogoTile(null, "+", 0xFF7FB2F0, glyph = AppIcons.SERVER)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("خادم MCP خاص", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -449,7 +444,7 @@ private fun SkillImport(onDone: () -> Unit) {
         )
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Tile("✦", 0xFF5EDBA6)
+        LogoTile(null, "✦", 0xFF5EDBA6, glyph = AppIcons.PUZZLE)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("مهارة من رابط أو ملف", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -488,30 +483,46 @@ private fun Stat(value: String, label: String, modifier: Modifier) {
 }
 
 @Composable
-private fun Tile(mark: String, color: Long, big: Boolean = false) {
-    val c = Color(color)
-    val s = if (big) 52.dp else 44.dp
-    val shape = RoundedCornerShape(if (big) 16.dp else 14.dp)
-    Box(Modifier.size(s).background(c.copy(alpha = 0.16f), shape).border(1.dp, c.copy(alpha = 0.3f), shape), contentAlignment = Alignment.Center) {
-        Text(mark, color = c, fontSize = if (mark.length > 2) 12.sp else if (big) 18.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-@Composable
 private fun AuthBadge(kind: AuthKind) {
-    val (label, color) = when (kind) {
-        AuthKind.NONE -> "مجاني · بلا حساب" to Calm.Accent
-        AuthKind.OAUTH -> "دخول بضغطة" to Color(0xFF7FB2F0)
-        AuthKind.KEY -> "بمفتاح" to Calm.Amber
+    val (label, color, glyph) = when (kind) {
+        AuthKind.NONE -> Triple("مجاني · بلا حساب", Calm.Accent, AppIcons.BOLT)
+        AuthKind.OAUTH -> Triple("دخول بضغطة", Color(0xFF7FB2F0), AppIcons.LINK)
+        AuthKind.KEY -> Triple("بمفتاح", Calm.Amber, AppIcons.PLUG)
     }
-    Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Medium,
-        modifier = Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+    Row(
+        Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(glyph, color, 13.dp)
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+    }
 }
 
 @Composable
-private fun Tag(label: String, on: Boolean, onClick: () -> Unit) {
-    Text((if (on) "✓ " else "") + label, color = if (on) Calm.Accent else Calm.Text.copy(alpha = 0.85f), fontSize = 12.sp,
-        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Calm.Surface2).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 5.dp))
+private fun Added(label: String) {
+    Row(
+        Modifier.background(Calm.Accent.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(AppIcons.CHECK, Calm.Accent, 14.dp)
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun Tag(label: String, on: Boolean, logo: ConnectorEntry? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(12.dp)).background(Calm.Surface2)
+            .border(1.dp, if (on) Calm.Accent.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (logo != null) { LogoTile(logo.id, logo.monogram, logo.color, 20.dp); Spacer(Modifier.width(6.dp)) }
+        else if (on) { Glyph(AppIcons.CHECK, Calm.Accent, 14.dp); Spacer(Modifier.width(4.dp)) }
+        Text(label, color = if (on) Calm.Accent else Calm.Text.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1, softWrap = false)
+    }
 }
 
 @Composable
@@ -556,8 +567,10 @@ private fun Bullet(text: String) {
 }
 
 @Composable
-private fun Field(value: String, hint: String, secret: Boolean = false, onChange: (String) -> Unit) {
-    Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(18.dp)).padding(16.dp)) {
+private fun Field(value: String, hint: String, secret: Boolean = false, icon: String? = null, onChange: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(18.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { Glyph(icon, Calm.Muted, 18.dp); Spacer(Modifier.width(10.dp)) }
+        Box(Modifier.weight(1f)) {
         if (value.isEmpty()) Text(hint, color = Calm.Muted, fontSize = 14.sp)
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true,
@@ -566,6 +579,7 @@ private fun Field(value: String, hint: String, secret: Boolean = false, onChange
             cursorBrush = SolidColor(Calm.Accent),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint },
         )
+        }
     }
 }
 
