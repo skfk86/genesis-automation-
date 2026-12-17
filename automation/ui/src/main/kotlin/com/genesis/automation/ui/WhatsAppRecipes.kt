@@ -40,6 +40,9 @@ object WhatsAppRecipes {
     fun resultFor(name: String) = Selector(
         texts = listOf(name), textContains = listOf(name),
         editable = false, region = Region.TOP, requireUnique = true,
+        // A chat row's description holds its last message, and search lists matching messages too:
+        // only a short visible name may be picked, never a message that mentions the name.
+        textOnly = true, maxTextLength = NAME_MAX,
     )
 
     /**
@@ -58,7 +61,11 @@ object WhatsAppRecipes {
     /** The open conversation shows [name] in its title bar. */
     fun conversationTitle(name: String) = Selector(
         texts = listOf(name), textContains = listOf(name), editable = false, region = Region.TOP,
+        // The title bar only: a message bubble that mentions the name must never pass this check.
+        textOnly = true, maxTextLength = NAME_MAX, topFraction = 0.14f,
     )
+
+    private const val NAME_MAX = 60
 
     fun profile(pkg: String): ChatProfile =
         if (pkg == PACKAGE) ChatProfile.WHATSAPP

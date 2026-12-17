@@ -83,4 +83,26 @@ class WhatsAppRecipesTest {
         ), 1080, 2400, 0)
         assertEquals(listOf("أحمد علي", "أحمد سالم"), WhatsAppRecipes.candidateNames(screen, "أحمد"))
     }
+
+    @Test
+    fun `a chat whose messages mention the name is never taken for that contact`() {
+        var ref = 0
+        val pkg = WhatsAppRecipes.PACKAGE
+        // Search results for "ميتا": no contact by that name, only a row of محمد اسماعيل whose
+        // description and message preview mention it.
+        val results = ScreenSnapshot(pkg, listOf(
+            UiElement(ref++, Role.TEXT_FIELD, text = "ميتا", resourceId = "$pkg:id/search_input", bounds = Bounds(120, 60, 1000, 180), editable = true),
+            UiElement(ref++, Role.CONTAINER, description = "محمد اسماعيل، شفت إعلان ميتا الجديد؟", bounds = Bounds(0, 300, 1080, 460), clickable = true),
+            UiElement(ref++, Role.TEXT, text = "محمد اسماعيل", resourceId = "$pkg:id/conversations_row_contact_name", bounds = Bounds(200, 310, 900, 380)),
+            UiElement(ref++, Role.TEXT, text = "شفت إعلان ميتا الجديد عن الذكاء الاصطناعي في واتساب؟ قل لي رأيك", bounds = Bounds(200, 390, 900, 450)),
+        ), 1080, 2400, 0)
+        assertEquals(null, Locator.find(results, WhatsAppRecipes.resultFor("ميتا")))
+        // Inside محمد اسماعيل's chat a bubble says "ميتا": the title check must still fail.
+        val chat = ScreenSnapshot(pkg, listOf(
+            UiElement(ref++, Role.TEXT, text = "محمد اسماعيل", resourceId = "$pkg:id/conversation_contact_name", bounds = Bounds(200, 60, 800, 160)),
+            UiElement(ref++, Role.TEXT, text = "ميتا", resourceId = "$pkg:id/message_text", bounds = Bounds(300, 900, 1040, 1000)),
+        ), 1080, 2400, 0)
+        assertEquals(null, Locator.find(chat, WhatsAppRecipes.conversationTitle("ميتا")))
+        assertEquals("محمد اسماعيل", Locator.find(chat, WhatsAppRecipes.conversationTitle("محمد"))?.element?.text)
+    }
 }
