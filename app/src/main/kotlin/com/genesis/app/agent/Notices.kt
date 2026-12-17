@@ -64,6 +64,6 @@ object Notices {
             Status.NEEDS_YOU -> "المهمة المجدولة تحتاجك"
             else -> "لم تكتمل المهمة المجدولة"
         }
-        show(c, title, "«${command.removePrefix("⏰ ").take(100)}»\n${result.take(300)}")
+        show(c, title, "«${command.removePrefix("⏰ ").take(100)}»\n${com.genesis.extensions.RichText.plain(result).take(300)}")
     }
 }

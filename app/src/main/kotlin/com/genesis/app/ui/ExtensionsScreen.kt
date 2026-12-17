@@ -129,11 +129,7 @@ fun ExtensionsScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
+            BackButton(onClick = onBack)
             Spacer(Modifier.width(14.dp))
             Column {
                 Text("المهارات والموصلات", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
