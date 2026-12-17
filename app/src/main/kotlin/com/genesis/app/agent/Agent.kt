@@ -103,6 +103,7 @@ class Agent(private val appContext: Context) {
 
     val items = mutableStateListOf<ChatItem>()
     var busy by mutableStateOf(false)
+        private set
     /** The person pressed "stop" in the chat: the agent loop ends before its next step. */
     @Volatile private var stopRequested = false
     private var current: ChatItem? = null
@@ -112,7 +113,6 @@ class Agent(private val appContext: Context) {
         stopRequested = true
         current?.approval?.invoke(false)
     }
-        private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val main = Handler(Looper.getMainLooper())
