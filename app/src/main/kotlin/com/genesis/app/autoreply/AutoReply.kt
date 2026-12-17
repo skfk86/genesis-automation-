@@ -141,6 +141,14 @@ object AutoReply {
         }
         val fresh = messages.filter { it.person != null && it.timestamp > maxOf(session.lastHandled, session.startMillis - 60_000) }
         if (fresh.isEmpty()) return
+        // First reply of the session: take the earlier messages the notification carries (both
+        // sides) as context, so the reply follows the conversation instead of a single line.
+        if (history.isEmpty()) {
+            messages.filter { it !in fresh }.forEach { m ->
+                val t = m.text?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty()) history += (m.person != null) to t.removePrefix(PREFIX.trim()).trim()
+            }
+        }
         val action = replyAction(n) ?: return
 
         // Debounce: answer once after a short quiet moment.
@@ -163,7 +171,7 @@ object AutoReply {
         scope.launch {
             val ai = Agent.get(context).aiModel()
             val text = if (ai != null) {
-                runCatching { ai.autoReply(session.owner, title, history, session.style) }
+                runCatching { ai.autoReply(session.owner, title, history.toList(), session.style, com.genesis.app.ui.Prefs.replyDialect(context)) }
                     .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}", failed = true) }
                     .getOrNull()?.takeIf { it.isNotBlank() }
             } else null

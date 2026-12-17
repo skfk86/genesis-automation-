@@ -47,6 +47,7 @@ import com.genesis.app.agent.Scheduler
 import com.genesis.app.autoreply.AutoReply
 import com.genesis.app.contacts.ContactsLookup
 import com.genesis.app.engine.Engine
+import com.genesis.app.ai.AiModel
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
@@ -177,6 +178,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسمك في الردود" },
                 )
+            }
+            Text("لهجة الردود", color = Calm.Text, fontSize = 14.sp)
+            val dialects = listOf(AiModel.DIALECT_SUDANESE, AiModel.DIALECT_MSA, AiModel.DIALECT_MIRROR)
+            var dialect by remember { mutableStateOf(Prefs.replyDialect(context)) }
+            Segmented(listOf("سودانية", "فصحى بسيطة", "مثل الطرف الآخر"), dialects.indexOf(dialect).coerceAtLeast(0)) { i ->
+                dialect = dialects[i]; Prefs.setReplyDialect(context, dialect)
             }
         }
 

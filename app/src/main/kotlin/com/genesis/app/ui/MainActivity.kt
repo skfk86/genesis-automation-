@@ -51,6 +51,9 @@ internal object Prefs {
     /** How auto-replies name the phone's owner ("علوش مشغول الآن…"). */
     fun ownerName(c: Context) = p(c).getString("owner_name", null)?.takeIf { it.isNotBlank() } ?: "صاحب الرقم"
     fun setOwnerName(c: Context, name: String) = p(c).edit().putString("owner_name", name.trim()).apply()
+    /** Dialect of AI auto-replies: Sudanese by default (the owner's own), plain Arabic, or the contact's. */
+    fun replyDialect(c: Context) = p(c).getString("reply_dialect", null) ?: com.genesis.app.ai.AiModel.DIALECT_SUDANESE
+    fun setReplyDialect(c: Context, d: String) = p(c).edit().putString("reply_dialect", d).apply()
     private val ALIASES = MapSerializer(String.serializer(), String.serializer())
     /** Short names: "أبوي" -> the contact as saved in WhatsApp. */
     /** The last person (and message) handled, for "أرسل لها مرة أخرى". Stays on the phone. */
