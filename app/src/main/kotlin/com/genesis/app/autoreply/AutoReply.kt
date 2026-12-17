@@ -172,13 +172,13 @@ object AutoReply {
     }
 
     /** WhatsApp's "Reply" action: the one that takes free text. */
-    private fun replyAction(n: Notification): NotificationCompat.Action? {
+    internal fun replyAction(n: Notification): NotificationCompat.Action? {
         val all = (0 until NotificationCompat.getActionCount(n)).mapNotNull { NotificationCompat.getAction(n, it) } +
             NotificationCompat.WearableExtender(n).actions
         return all.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
     }
 
-    private fun send(context: Context, action: NotificationCompat.Action, text: String): Boolean = runCatching {
+    internal fun send(context: Context, action: NotificationCompat.Action, text: String): Boolean = runCatching {
         val inputs = action.remoteInputs!!.map { ri ->
             RemoteInput.Builder(ri.resultKey).setLabel(ri.label).setAllowFreeFormInput(true).build()
         }.toTypedArray()
@@ -192,7 +192,16 @@ object AutoReply {
 
 /** Android delivers WhatsApp notifications here once the user grants "notification access". */
 class GenesisNotificationListener : NotificationListenerService() {
+    override fun onListenerConnected() { instance = this }
+    override fun onListenerDisconnected() { if (instance === this) instance = null }
+    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         runCatching { AutoReply.onNotification(applicationContext, sbn) }
+    }
+
+    companion object {
+        @Volatile var instance: GenesisNotificationListener? = null
+            private set
     }
 }

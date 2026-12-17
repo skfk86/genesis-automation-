@@ -53,11 +53,18 @@ import com.genesis.app.agent.Status
 import com.genesis.app.agent.StepState
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 private val SUGGESTIONS = listOf(
+    "ماذا فاتني؟",
     "أرسل لأحمد: سأتأخر ربع ساعة",
-    "اقرأ محادثة أحمد",
-    "افتح واتساب",
+    "بعد ساعة أرسل لأحمد: وصلت",
+    "رد على أحمد لمدة ساعة",
+    "اقترح رد على أحمد",
+    "اختصار: أبوي = اسم أبوك في واتساب",
 )
 
 @Composable
@@ -139,6 +146,25 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اكتب أمرك" },
                 )
             }
+            if (input.isBlank() && !agent.busy) {
+                // Voice: Android's own speech recogniser (Arabic first); the words land in the box to check before sending.
+                val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                    result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = it }
+                }
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable {
+                        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
+                            .putExtra(RecognizerIntent.EXTRA_PROMPT, "قل أمرك")
+                        runCatching { voice.launch(i) }.onFailure {
+                            android.widget.Toast.makeText(ctx, "لا توجد خدمة تعرّف على الصوت في هذا الهاتف", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }.semantics { contentDescription = "أمر صوتي" },
+                    contentAlignment = Alignment.Center,
+                ) { MicGlyph(Calm.Text) }
+            }
             val canSend = input.isNotBlank() && !agent.busy
             Box(
                 Modifier.size(48.dp).clip(CircleShape).background(if (canSend) Calm.Accent else Calm.Border)
@@ -150,6 +176,20 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
 }
 
 @Composable
+private fun MicGlyph(color: androidx.compose.ui.graphics.Color) {
+    androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
+        val w = size.width; val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(w * 0.34f, h * 0.06f),
+            size = androidx.compose.ui.geometry.Size(w * 0.32f, h * 0.52f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.16f), style = stroke)
+        drawArc(color, 0f, 180f, false, topLeft = androidx.compose.ui.geometry.Offset(w * 0.2f, h * 0.3f),
+            size = androidx.compose.ui.geometry.Size(w * 0.6f, h * 0.45f), style = stroke)
+        drawLine(color, androidx.compose.ui.geometry.Offset(w / 2, h * 0.75f), androidx.compose.ui.geometry.Offset(w / 2, h * 0.94f), strokeWidth = w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    }
+}
+
+@Composable
 private fun EmptyState(modifier: Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Orb(96.dp)
@@ -157,7 +197,7 @@ private fun EmptyState(modifier: Modifier) {
         Text("ماذا تريد أن أفعل؟", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "اكتب لي أمراً لواتساب، وسأنفذه وأخبرك بالنتيجة. لن أرسل أي شيء قبل موافقتك.",
+            "اكتب أو قل أمراً لواتساب، وسأنفذه وأخبرك بالنتيجة.",
             color = Calm.Muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
@@ -209,6 +249,18 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
                             }
                         }
                     }
+                }
+            }
+            item.approval?.let { decide ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent).clickable { decide(true) }
+                            .padding(horizontal = 20.dp, vertical = 11.dp),
+                    ) { Text("نعم، أرسل", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                    Box(
+                        Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Surface2).clickable { decide(false) }
+                            .padding(horizontal = 20.dp, vertical = 11.dp),
+                    ) { Text("لا", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                 }
             }
             item.choices.forEach { (label, command) ->

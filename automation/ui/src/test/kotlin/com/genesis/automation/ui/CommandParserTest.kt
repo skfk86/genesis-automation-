@@ -59,4 +59,19 @@ class CommandParserTest {
         assertEquals(AgentCommand.Unknown, CommandParser.parse("رد على أحمد لمدة شهر"))
         assertEquals(AgentCommand.SendMessage("أحمد", "تمام، أشوفك بكرة"), CommandParser.parse("رد على أحمد: تمام، أشوفك بكرة"))
     }
+
+    @Test
+    fun newCommands() {
+        assertEquals(AgentCommand.Missed, CommandParser.parse("ماذا فاتني؟"))
+        assertEquals(AgentCommand.Missed, CommandParser.parse("وش فاتني"))
+        assertEquals(AgentCommand.Missed, CommandParser.parse("لخص الرسائل الجديدة"))
+        assertEquals(AgentCommand.Missed, CommandParser.parse("what did I miss?"))
+        assertEquals(AgentCommand.SaveAlias("أبوي", "الوالد الغالي"), CommandParser.parse("اختصار: أبوي = الوالد الغالي"))
+        assertEquals(AgentCommand.SuggestReplies("أحمد"), CommandParser.parse("اقترح رد على أحمد"))
+        assertEquals(AgentCommand.SendMany(listOf("أحمد", "محمد", "سارة"), "الاجتماع الساعة 5"), CommandParser.parse("أرسل لأحمد، محمد و سارة: الاجتماع الساعة 5"))
+        assertEquals(AgentCommand.SendMany(listOf("Ahmed", "Sara"), "hi"), CommandParser.parse("send Ahmed, Sara: hi"))
+        // One name with a colon stays a single send; a name like «وداعة» is not split.
+        assertEquals(send("أحمد وداعة", "مرحبا"), CommandParser.parse("أرسل لأحمد وداعة: مرحبا"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لـ أ، ب، ج، د، هـ، و1: كثير"))
+    }
 }

@@ -89,6 +89,16 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit) {
                 )
             }
         }
+        var aliases by remember { mutableStateOf(Prefs.aliases(context)) }
+        Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("الأسماء المختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (aliases.isEmpty()) Text("لا توجد. اكتب في المحادثة مثلاً: اختصار: أبوي = الوالد الغالي", color = Calm.Muted, fontSize = 13.sp)
+            aliases.forEach { (short, full) ->
+                Text("«$short» ← $full", color = Calm.Text, fontSize = 13.sp)
+                Text("حذف", color = Calm.Danger, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable { Prefs.removeAlias(context, short); aliases = Prefs.aliases(context) }.padding(vertical = 4.dp))
+            }
+        }
         var scheduled by remember { mutableStateOf(Scheduler.all(context)) }
         Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("المهام المجدولة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)

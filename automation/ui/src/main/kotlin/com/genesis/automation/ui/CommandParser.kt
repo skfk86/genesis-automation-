@@ -15,6 +15,14 @@ sealed interface AgentCommand {
     /** Answer [contact]'s WhatsApp messages for [minutes] (from the notification, never by navigating). */
     @Serializable data class AutoReply(val contact: String, val minutes: Int) : AgentCommand
     @Serializable data object StopAutoReply : AgentCommand
+    /** The same message to a few people (at most [MAX_MANY]), each sent and checked like one send. */
+    @Serializable data class SendMany(val contacts: List<String>, val message: String) : AgentCommand
+    /** "ماذا فاتني؟": summarise the unread WhatsApp messages from the notifications. */
+    @Serializable data object Missed : AgentCommand
+    /** "اقترح رد على أحمد": suggest short replies to [contact]'s latest messages. */
+    @Serializable data class SuggestReplies(val contact: String) : AgentCommand
+    /** "اختصار: أبوي = الوالد": [short] in a command means the saved contact [full]. */
+    @Serializable data class SaveAlias(val short: String, val full: String) : AgentCommand
     /** Not a WhatsApp action (a greeting, a question): just answer with [reply]. */
     @Serializable data class Chat(val reply: String) : AgentCommand
     @Serializable data object Unknown : AgentCommand
@@ -45,6 +53,9 @@ object CommandParser {
         val text = clean(raw)
         if (text.isEmpty()) return AgentCommand.Unknown
         openApp(text)?.let { return it }
+        missed(text)?.let { return it }
+        alias(text)?.let { return it }
+        suggest(text)?.let { return it }
         autoReply(text)?.let { return it }
         readChat(text)?.let { return it }
         sendArabic(text)?.let { return it }
@@ -59,6 +70,27 @@ object CommandParser {
         val ar = Regex("^(?:افتح|إفتح|شغل|شغّل)\\s+(?:ال)?(?:واتساب|واتس اب|واتس)$")
         val en = Regex("^(?:open|launch|start)\\s+whats\\s?app$", RegexOption.IGNORE_CASE)
         return if (ar.matches(t) || en.matches(t)) AgentCommand.OpenWhatsApp else null
+    }
+
+    const val MAX_MANY = 5
+
+    private fun missed(t: String): AgentCommand? {
+        val ar = Regex("^(?:(?:ماذا|ايش|إيش|وش|شو|ما\\s+الذي|ما\\s+اللي)\\s+فات(?:ني|نى)|(?:ملخص|لخص|لخّص)(?:\\s+لي)?\\s+(?:ال)?رسائل(?:\\s+(?:ال)?جديدة|\\s+(?:غير\\s+المقروءة))?|(?:ال)?رسائل\\s+(?:ال)?جديدة|من\\s+(?:راسلني|كلمني|أرسل\\s+لي))[\\s؟?!.]*$")
+        val en = Regex("^(?:what\\s+did\\s+i\\s+miss|unread(?:\\s+messages)?|summari[sz]e\\s+(?:my\\s+)?(?:new|unread)\\s+messages)[\\s?!.]*$", RegexOption.IGNORE_CASE)
+        return if (ar.matches(t) || en.matches(t)) AgentCommand.Missed else null
+    }
+
+    private fun alias(t: String): AgentCommand? {
+        val m = Regex("^(?:اختصار|اسم\\s+مختصر|احفظ\\s+اختصار|alias)\\s*[:：]?\\s*(.+?)\\s*[=＝]\\s*(.+)$", RegexOption.IGNORE_CASE).find(t) ?: return null
+        val short = m.groupValues[1].trim(); val full = m.groupValues[2].trim()
+        return if (short.isNotEmpty() && full.isNotEmpty() && short.length <= 30 && full.length <= 60) AgentCommand.SaveAlias(short, full) else null
+    }
+
+    private fun suggest(t: String): AgentCommand? {
+        val m = Regex("^(?:اقترح|إقترح|اقترحي)\\s+(?:لي\\s+)?(?:رد|ردود|ردًا|رداً|ردا)\\s+(?:على|علي|ل|لـ)\\s*(.+)$").find(t)
+            ?: Regex("^suggest\\s+(?:a\\s+)?repl(?:y|ies)\\s+(?:to|for)\\s+(.+)$", RegexOption.IGNORE_CASE).find(t) ?: return null
+        val c = stripApp(m.groupValues[1]).trim().trimEnd('؟', '?', '.')
+        return if (c.isNotEmpty() && c.split(' ').size <= 4) AgentCommand.SuggestReplies(c) else null
     }
 
     private fun autoReply(t: String): AgentCommand? {
@@ -127,6 +159,7 @@ object CommandParser {
     }
 
     private fun splitContactAndMessage(s: String): AgentCommand? {
+        many(s)?.let { return it }
         // Without a separator the name's end is a guess: take the first word, and mark it so the
         // send is always shown for approval ("أرسل لأحمد سأتأخر").
         val sep = SEPARATORS.find(s) ?: return guessFirstWord(s)
@@ -134,6 +167,18 @@ object CommandParser {
         val message = s.substring(sep.range.last + 1).trim()
         if (contact.isEmpty() || message.isEmpty() || contact.split(' ').size > 4) return null
         return AgentCommand.SendMessage(contact, message)
+    }
+
+    /** "أحمد، محمد و سارة: الاجتماع الساعة 5": names before a colon, split on commas or a spaced «و». */
+    private fun many(s: String): AgentCommand? {
+        val colon = s.indexOfFirst { it == ':' || it == '：' }
+        if (colon <= 0) return null
+        val names = s.substring(0, colon).split(Regex("\\s*[،,]\\s*|\\s+و\\s+|\\s+(?:and|&)\\s+", RegexOption.IGNORE_CASE))
+            .map { stripApp(it).trim().removePrefix("لـ").removePrefix("ل ").trim() }.filter { it.isNotEmpty() }
+        val message = s.substring(colon + 1).trim()
+        if (names.size < 2 || message.isEmpty()) return null
+        if (names.size > MAX_MANY || names.any { it.split(" ").size > 4 }) return AgentCommand.Unknown
+        return AgentCommand.SendMany(names.distinct(), message)
     }
 
     private fun guessFirstWord(s: String): AgentCommand? {

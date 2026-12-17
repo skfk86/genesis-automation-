@@ -1,6 +1,8 @@
 package com.genesis.app.ui
 
 import android.content.Context
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -49,6 +51,19 @@ internal object Prefs {
     /** How auto-replies name the phone's owner ("علوش مشغول الآن…"). */
     fun ownerName(c: Context) = p(c).getString("owner_name", null)?.takeIf { it.isNotBlank() } ?: "صاحب الرقم"
     fun setOwnerName(c: Context, name: String) = p(c).edit().putString("owner_name", name.trim()).apply()
+    private val ALIASES = MapSerializer(String.serializer(), String.serializer())
+    /** Short names: "أبوي" -> the contact as saved in WhatsApp. */
+    fun aliases(c: Context): Map<String, String> = runCatching {
+        kotlinx.serialization.json.Json.decodeFromString(ALIASES, p(c).getString("aliases", null) ?: "{}")
+    }.getOrDefault(emptyMap())
+    fun saveAlias(c: Context, short: String, full: String) {
+        val m = aliases(c).toMutableMap().apply { put(short.trim(), full.trim()) }
+        p(c).edit().putString("aliases", kotlinx.serialization.json.Json.encodeToString(ALIASES, m.toMap())).apply()
+    }
+    fun removeAlias(c: Context, short: String) {
+        val m = aliases(c) - short
+        p(c).edit().putString("aliases", kotlinx.serialization.json.Json.encodeToString(ALIASES, m)).apply()
+    }
 }
 
 @Composable
