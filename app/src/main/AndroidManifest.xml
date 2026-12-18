@@ -3,6 +3,7 @@
 
     <!-- Network: the AI provider whose key the person enters, the connectors and web tools they turn on, and
          GENESIS's own update check (GitHub releases). No GENESIS server, no analytics. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Scheduled commands: exact alarms, re-armed after a reboot. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
