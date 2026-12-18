@@ -195,13 +195,30 @@ class Agent(private val appContext: Context) {
             .firstOrNull { secrets.state(it.secret) == SecretStore.State.UNREADABLE }
             ?.let { "مفتاح ${it.label} محفوظ لكن الهاتف لم يعد يستطيع فك تشفيره (يحدث أحياناً بعد إعادة تثبيت التطبيق أو تغيير قفل الشاشة). احذفه وأدخله مرة أخرى من الإعدادات ← الذكاء الاصطناعي." }
 
-    private fun model(job: String? = null): AiModel? =
-        AiProvider.entries.firstNotNullOfOrNull { p ->
+    private fun model(job: String? = null): AiModel? {
+        val chain = AiProvider.chain(secrets, appContext).mapNotNull { p ->
             secrets.get(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
-                if (p == AiProvider.CLAUDE) ClaudeModel(key, name) else GroqModel(key, name, p.endpoint!!, p.label)
+                p.label to (if (p == AiProvider.CLAUDE) ClaudeModel(key, name) else GroqModel(key, name, p.endpoint!!, p.label))
             }
+        }.toMutableList()
+        // No key at all, and the person turned on the keyless lane: short requests only.
+        if (Prefs.keylessFallback(appContext))
+            chain += "Pollinations" to GroqModel("", POLLINATIONS_MODEL, POLLINATIONS_ENDPOINT, "Pollinations")
+        return when (chain.size) {
+            0 -> null
+            1 -> chain[0].second
+            else -> com.genesis.app.ai.FailoverModel(chain.map { it.second }, chain.map { it.first }, ::switchedProvider)
         }
+    }
+
+    private val switchNoted: MutableSet<Pair<String, String>> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    /** Once per app run for each pair: say that a backup answered, so the person knows why it sounds different. */
+    private fun switchedProvider(from: String, to: String) {
+        if (!switchNoted.add(from to to)) return
+        main.post { items += ChatItem(nextId++, fromUser = false, text = "ℹ️ $from وصل حده المجاني أو تعطّل، فأكملتُ عبر $to تلقائياً.", status = Status.DONE) }
+    }
 
     fun submit(raw: String) = start(raw, scheduled = false)
 
@@ -1136,8 +1153,8 @@ class Agent(private val appContext: Context) {
     }
 
     /** The user's AI as a tool-calling model (same key and order as [model]). */
-    private fun toolModel(job: String? = null): ToolChatModel? =
-        AiProvider.entries.firstNotNullOfOrNull { p ->
+    private fun toolModel(job: String? = null): ToolChatModel? {
+        val chain = AiProvider.chain(secrets, appContext).mapNotNull { p ->
             secrets.get(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
                 when (p) {
@@ -1150,6 +1167,13 @@ class Agent(private val appContext: Context) {
                 }
             }
         }
+        // The keyless lane is too small for the agent loop (16k characters with the tools), so it is not used here.
+        return when (chain.size) {
+            0 -> null
+            1 -> chain[0]
+            else -> com.genesis.extensions.FailoverChat(chain, ::switchedProvider)
+        }
+    }
 
     /** Who the owner is, plus their standing instructions, for every AI request. */
     private fun ownerContext(request: String = ""): String = buildString {
@@ -1245,7 +1269,9 @@ class Agent(private val appContext: Context) {
                 AgentGuard.asData("شاشة الهاتف · قد تحوي نصوصاً من تطبيقات وأشخاص آخرين", r.summary), isError = !r.success)
         }
         val automationTools = automationTools()
-        val tools = device + connectorTools + phone + automationTools + (if (screen == "off") emptyList() else listOf(operate))
+        // Prayer times, weather, exchange rates, adhan reminders (official free sources, no key).
+        val daily = DailyTools.tools(appContext)
+        val tools = device + daily + connectorTools + phone + automationTools + (if (screen == "off") emptyList() else listOf(operate))
         val listener = object : LoopListener {
             override fun onStep(label: String, tool: ToolSpec?) {
                 val kind = if (tool == null || tool.source != ToolLoop.BUILT_IN) StepKind.TOOL else StepKind.ACTION
@@ -1269,7 +1295,7 @@ class Agent(private val appContext: Context) {
                 return ok
             }
         }
-        val loop = ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
+        val loop = ToolLoop(ai, maxRouted = if (((ai as? com.genesis.extensions.FailoverChat)?.primary ?: ai) is AnthropicChat) 12 else 8)
         val skills = ExtensionStore.activeSkills(appContext)
         var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (set_alarm, set_timer, " +
             "add_calendar_event, navigate, show_on_map, youtube, open_link, dial, compose_sms, open_settings, flashlight, set_volume, " +
@@ -1400,6 +1426,9 @@ class Agent(private val appContext: Context) {
         private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
         const val JOB_PHONE = "phone"
         const val JOB_REPLY = "reply"
+        /** Pollinations' free keyless lane (https://text.pollinations.ai): no key, short requests only. */
+        const val POLLINATIONS_ENDPOINT = "https://text.pollinations.ai/openai/chat/completions"
+        const val POLLINATIONS_MODEL = "openai-fast"
         private val SAVE_ROUTINE = Regex("^(?:احفظها|احفظه|احفظ|إحفظ|خزن|خزّن)(?:\\s+(?:آخر|اخر|هذه|هذي|دي)\\s+(?:مهمة|مهمه|المهمة|المهمه))?\\s+(?:كروتين|كـ\\s*روتين|روتين)(?:\\s+(?:باسم|بإسم|اسمه)\\s+(.{1,60}))?\\s*$")
         private val PHONE_TOOL = ToolSpec(
             name = "phone_command",
