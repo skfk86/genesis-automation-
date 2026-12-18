@@ -54,6 +54,8 @@ import com.genesis.app.ai.AiModel
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.horizontalScroll
 
 /** The parts of Settings. The main page is a short list; each part opens on its own page. */
 private enum class SettingsPage(val title: String) {
@@ -400,6 +402,48 @@ private fun AgentPage() {
             )
         }
         Text("${instructions.length} / 1500", color = Calm.Muted, fontSize = 11.sp)
+    }    VoiceCard()
+}
+
+/** The voice of the live conversation: natural (Groq Orpheus) or the phone's own, which voice, how fast. */
+@Composable
+private fun VoiceCard() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var engine by remember { mutableStateOf(Prefs.voiceEngine(context)) }
+    var name by remember { mutableStateOf(Prefs.voiceName(context)) }
+    var rate by remember { mutableStateOf(Prefs.voiceRate(context)) }
+    var testing by remember { mutableStateOf<String?>(null) }
+    Card {
+        Text("صوت المحادثة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Segmented(listOf("طبيعي (Groq)", "صوت الهاتف"), if (engine == "natural") 0 else 1) { i ->
+            engine = if (i == 0) "natural" else "phone"; Prefs.setVoiceEngine(context, engine)
+        }
+        if (engine == "natural") {
+            Text("صوت بشري طبيعي بلهجة خليجية من نموذج Orpheus مفتوح المصدر، عبر مفتاح Groq نفسه وبلا تكلفة إضافية في الخطة المجانية.",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NaturalVoice.VOICES.forEach { (id, label) ->
+                    Pill(if (id == name) "✓ $label" else label) { name = id; Prefs.setVoiceName(context, id) }
+                }
+            }
+        } else {
+            Text("صوت الهاتف يعمل بلا إنترنت، ويحتاج صوتاً عربياً مثبتاً في إعدادات «تحويل النص إلى كلام».",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            val rates = listOf(0.85f, 1.0f, 1.2f)
+            Segmented(listOf("بطيء", "عادي", "سريع"), rates.indexOfFirst { kotlin.math.abs(it - rate) < 0.01f }.coerceAtLeast(1)) { i ->
+                rate = rates[i]; Prefs.setVoiceRate(context, rate)
+            }
+        }
+        if (engine == "natural") Pill(testing ?: "▶ جرّب الصوت") {
+            val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY)
+            if (key == null) { testing = "أضف مفتاح Groq أولاً"; return@Pill }
+            testing = "أتكلم…"
+            scope.launch {
+                testing = try { NaturalVoice(context, key, name).speak("أهلاً، أنا جينيسيس. قل لي ماذا تريد، وأنا أنفّذه لك."); null }
+                    catch (e: NaturalVoice.VoiceException) { e.userMessage }
+            }
+        }
     }
 }
 

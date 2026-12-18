@@ -183,12 +183,29 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
         if (!ttsReady) { note = "خدمة نطق النص غير متاحة؛ سأكتب الردود فقط."; return }
         val lang = t.setLanguage(Locale.forLanguageTag("ar"))
         arabicVoice = lang != TextToSpeech.LANG_MISSING_DATA && lang != TextToSpeech.LANG_NOT_SUPPORTED
-        if (!arabicVoice) note = "لا يوجد صوت عربي في الهاتف. ثبّته من الإعدادات ← اللغة والإدخال ← تحويل النص إلى كلام، وحتى ذلك أكتب الردود فقط."
+        if (!arabicVoice && natural() == null) note = "لا يوجد صوت عربي في الهاتف. ثبّته من الإعدادات ← اللغة والإدخال ← تحويل النص إلى كلام، وحتى ذلك أكتب الردود فقط."
         t.setSpeechRate(Prefs.voiceRate(context))
     }
 
-    /** Speaks and waits until done (silently skipped when there is no Arabic voice). */
+    /** The natural voice (Groq Orpheus) when chosen and a Groq key is saved, until it fails once. */
+    private var naturalFailed = false
+    private fun natural(): NaturalVoice? {
+        if (naturalFailed || Prefs.voiceEngine(context) != "natural") return null
+        val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY) ?: return null
+        return NaturalVoice(context, key, Prefs.voiceName(context))
+    }
+
+    /** Speaks and waits until done (silently skipped when there is no voice at all). */
     private suspend fun say(text: String) {
+        if (text.isBlank()) return
+        natural()?.let { v ->
+            phase = Phase.SPEAKING
+            try { v.speak(text); return } catch (e: NaturalVoice.VoiceException) {
+                naturalFailed = true
+                note = e.userMessage + " أستعمل صوت الهاتف الآن."
+                if (!arabicVoice) return
+            }
+        }
         val t = tts
         if (text.isBlank() || t == null || !ttsReady || !arabicVoice) return
         phase = Phase.SPEAKING

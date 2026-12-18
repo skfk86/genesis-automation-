@@ -76,6 +76,11 @@ internal object Prefs {
     /** How fast replies are spoken in voice conversation (1.0 = normal). */
     fun voiceRate(c: Context): Float = p(c).getFloat("voice_rate", 1.0f)
     fun setVoiceRate(c: Context, rate: Float) = p(c).edit().putFloat("voice_rate", rate).apply()
+    /** "natural" = Groq's Orpheus Arabic voice (needs the Groq key), "phone" = Android's own voice. */
+    fun voiceEngine(c: Context): String = p(c).getString("voice_engine", "natural") ?: "natural"
+    fun setVoiceEngine(c: Context, v: String) = p(c).edit().putString("voice_engine", v).apply()
+    fun voiceName(c: Context): String = p(c).getString("voice_name", "abdullah") ?: "abdullah"
+    fun setVoiceName(c: Context, v: String) = p(c).edit().putString("voice_name", v).apply()
     /**
      * A different model of the same provider for one kind of work ("phone" = using apps, "reply" =
      * auto-replies and summaries). Null = the main model. Groq counts its limits per model, so a
