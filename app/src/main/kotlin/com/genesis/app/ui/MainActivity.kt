@@ -73,6 +73,9 @@ internal object Prefs {
     /** The model chosen for an AI provider (by enum name); null = its default. */
     fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
     fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
+    /** How fast replies are spoken in voice conversation (1.0 = normal). */
+    fun voiceRate(c: Context): Float = p(c).getFloat("voice_rate", 1.0f)
+    fun setVoiceRate(c: Context, rate: Float) = p(c).edit().putFloat("voice_rate", rate).apply()
     /**
      * A different model of the same provider for one kind of work ("phone" = using apps, "reply" =
      * auto-replies and summaries). Null = the main model. Groq counts its limits per model, so a
