@@ -1098,7 +1098,8 @@ class Agent(private val appContext: Context) {
                     AiProvider.CLAUDE -> AnthropicChat(key, name)
                     AiProvider.GROQ -> OpenAiCompatChat(p.endpoint!!, key, name, p.label,
                         extra = if (name.startsWith("openai/gpt-oss")) buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) }
-                            else buildJsonObject { })
+                            else buildJsonObject { },
+                        fallbackModels = com.genesis.extensions.ModelErrors.groqFallbacks(name))
                     else -> OpenAiCompatChat(p.endpoint!!, key, name, p.label)
                 }
             }

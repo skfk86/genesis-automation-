@@ -31,12 +31,27 @@ class GroqModel(
     private val label: String = "Groq",
 ) : PromptedModel() {
 
-    override suspend fun ask(system: String, user: String, maxTokens: Long, json: Boolean): String = try {
-        call(requestBody(model, system, user, maxTokens, json))
+    override suspend fun ask(system: String, user: String, maxTokens: Long, json: Boolean): String {
+        // Each Groq model has its own free per-minute allowance: when one is full, the next answers.
+        val models = listOf(model) + if (endpoint == ENDPOINT) com.genesis.extensions.ModelErrors.groqFallbacks(model) else emptyList()
+        var limited: AiException? = null
+        for (m in models) {
+            try {
+                return askWith(m, system, user, maxTokens, json)
+            } catch (e: AiException) {
+                if (e.httpCode != 429) throw e
+                limited = limited ?: e
+            }
+        }
+        throw limited!!
+    }
+
+    private suspend fun askWith(m: String, system: String, user: String, maxTokens: Long, json: Boolean): String = try {
+        call(requestBody(m, system, user, maxTokens, json))
     } catch (e: AiException) {
         // JSON mode rejects an answer that is not valid JSON (400 json_validate_failed): retry once
         // without it; the command parser still finds the JSON object in plain text.
-        if (json && (e.apiCode == "json_validate_failed" || e.httpCode == 400)) call(requestBody(model, system, user, maxTokens, false)) else throw e
+        if (json && (e.apiCode == "json_validate_failed" || e.httpCode == 400)) call(requestBody(m, system, user, maxTokens, false)) else throw e
     }
 
     private suspend fun call(body: String): String = withContext(Dispatchers.IO) {
@@ -101,17 +116,7 @@ class GroqModel(
             e["code"]?.jsonPrimitive?.contentOrNull to e["message"]?.jsonPrimitive?.contentOrNull
         }.getOrDefault(null to raw.take(200).ifBlank { null })
 
-        fun errorMessage(code: Int, apiMessage: String? = null, label: String = "Groq"): String {
-            val why = when (code) {
-                401 -> "مفتاح $label غير صالح أو محذوف. انسخ مفتاحاً جديداً من موقع $label."
-                403 -> "رفضت $label الطلب (403). غالباً الخدمة غير متاحة من بلدك أو شبكتك، أو الحساب مقيّد."
-                404 -> "النموذج غير متاح في $label حالياً."
-                413 -> "النص طويل جداً على $label."
-                429 -> "تجاوزت حد الاستخدام في $label. انتظر دقيقة ثم أعد المحاولة."
-                in 500..599 -> "خدمة $label متعطلة مؤقتاً. حاول بعد قليل."
-                else -> "خطأ من $label (رمز $code)."
-            }
-            return if (apiMessage.isNullOrBlank()) why else "$why\nرسالة $label: ${apiMessage.take(160)}"
-        }
+        fun errorMessage(code: Int, apiMessage: String? = null, label: String = "Groq"): String =
+            com.genesis.extensions.ModelErrors.text(label, code, apiMessage)
     }
 }
