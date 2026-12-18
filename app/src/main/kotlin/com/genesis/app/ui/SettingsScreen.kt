@@ -402,7 +402,8 @@ private fun AgentPage() {
             )
         }
         Text("${instructions.length} / 1500", color = Calm.Muted, fontSize = 11.sp)
-    }    VoiceCard()
+    }
+    VoiceCard()
 }
 
 /** The voice of the live conversation: natural (Groq Orpheus) or the phone's own, which voice, how fast. */
