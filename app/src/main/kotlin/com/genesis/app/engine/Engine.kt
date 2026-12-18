@@ -75,6 +75,9 @@ object Engine {
     private fun ledger(context: Context): EffectLedger =
         ledger ?: EffectLedger(FileEffectStore(File(context.filesDir, "effects.json")), SystemEngineClock).also { ledger = it }
 
+    /** Phone scenario tests only: each scenario gets the full safe-send allowance (5 per 10 minutes). */
+    internal fun resetPacerForTest() { pacer = null }
+
     private fun pacer(): Pacer = pacer ?: Pacer(SystemEngineClock, minGapMillis = 120, jitterMillis = 80).also { pacer = it }
 
     /**

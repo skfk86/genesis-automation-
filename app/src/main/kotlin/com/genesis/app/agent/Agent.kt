@@ -148,6 +148,12 @@ class Agent(private val appContext: Context) {
 
     fun clearAttachment() { attachments = emptyList() }
 
+    /**
+     * Phone scenario tests only: starts each scenario with an empty conversation, so an earlier
+     * question cannot be read as the start of the next command. Ids keep counting up.
+     */
+    internal fun clearForTest() { main.post { items.clear(); current = null } }
+
     /** Stops the running request: refuses a pending approval and ends the loop before its next step. */
     fun stop() {
         stopRequested = true

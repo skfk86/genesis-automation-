@@ -34,7 +34,7 @@ val androidSdkAvailable = listOfNotNull(sdkFromEnv, sdkFromLocal).any { file(it)
 val forceAndroid = providers.gradleProperty("genesis.requireAndroid").orNull == "true"
 
 if (androidSdkAvailable || forceAndroid) {
-    include(":app", ":fixtures:chat")
+    include(":app", ":fixtures:chat", ":fixtures:whatsapp")
 } else {
     logger.warn("GENESIS: Android SDK not found; building engine (JVM) modules only.")
 }

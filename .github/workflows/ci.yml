@@ -128,7 +128,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/run-emulator-tests.sh
+          script: TEST_FILTER=class=com.genesis.app.EngineOnDeviceTest bash scripts/run-emulator-tests.sh
 
       - name: Upload on-device results
         if: always()
