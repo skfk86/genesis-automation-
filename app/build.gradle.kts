@@ -37,9 +37,13 @@ android {
         debug {
             if (stableSigning) signingConfig = signingConfigs.getByName("genesis")
         }
+        // What people install: not debuggable (a computer on USB cannot read the app's files), signed with
+        // the stable key. Shrinking stays off for now: the emulator tests run the debug build, and R8 could
+        // strip classes found by reflection (serialization) in ways only a phone would reveal.
         release {
-            if (stableSigning) signingConfig = signingConfigs.getByName("genesis")
-            isMinifyEnabled = true
+            signingConfig = if (stableSigning) signingConfigs.getByName("genesis") else signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
