@@ -46,8 +46,17 @@ data class BundleEntry(
  */
 object Catalog {
 
+    /**
+     * Client ID of GENESIS's GitHub OAuth App (public, not a secret), with Device Flow enabled.
+     * Empty until the owner registers the app; GitHub then falls back to a personal access token.
+     */
+    val GITHUB_CLIENT_ID: String = ""
+
+    /** True when GitHub can sign in with one tap (device flow) instead of a pasted token. */
+    val githubOneTap: Boolean get() = GITHUB_CLIENT_ID.isNotBlank()
+
     val connectors = listOf(
-        ConnectorEntry("github", "GitHub", "https://api.githubcopilot.com/mcp/", listOf(AuthKind.KEY), "تطوير",
+        ConnectorEntry("github", "GitHub", "https://api.githubcopilot.com/mcp/", if (githubOneTap) listOf(AuthKind.OAUTH, AuthKind.KEY) else listOf(AuthKind.KEY), "تطوير",
             "المستودعات، الـ Issues، طلبات الدمج، والبحث في الكود", "GH", 0xFF8B949E,
             keyLabel = "مفتاح وصول شخصي (Personal Access Token)", keyUrl = "https://github.com/settings/personal-access-tokens/new",
             keyHint = "اختر المستودعات، وامنح صلاحية القراءة، وContents وIssues وPull requests للكتابة إن أردت أن يعدّل."),
