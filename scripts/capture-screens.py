@@ -32,11 +32,13 @@ def sh(cmd):
 
 def dump():
     for _ in range(3):
-        sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1")
+        sh("rm -f /sdcard/ui.xml")
+        out = sh("uiautomator dump /sdcard/ui.xml 2>&1")
         raw = adb("exec-out", "cat", "/sdcard/ui.xml")
         try:
             return ET.fromstring(raw)
         except ET.ParseError:
+            print("[screens] dump failed:", out.strip()[:200])
             time.sleep(0.6)
     return ET.fromstring("<hierarchy/>")
 
@@ -157,6 +159,7 @@ def main():
         launch()
         time.sleep(3)
     else:
+        print("[screens] texts on screen:", [n.get("text") for n in dump().iter("node") if n.get("text")][:30])
         shot("setup-stuck")
         raise RuntimeError("[screens] did not reach the battery step")
     shot("setup-3-battery")
