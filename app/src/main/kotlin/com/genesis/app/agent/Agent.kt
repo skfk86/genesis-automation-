@@ -603,8 +603,7 @@ class Agent(private val appContext: Context) {
         val wav = try {
             com.genesis.app.ui.NaturalVoice(appContext, key, voice).record(c.text)
         } catch (e: com.genesis.app.ui.NaturalVoice.VoiceException) {
-            reply.text = "لم أستطع تسجيل الرسالة الصوتية. ${e.userMessage}
-يمكنك إرسالها مكتوبة: أرسل لـ${c.contact}: ${c.text}"
+            reply.text = "لم أستطع تسجيل الرسالة الصوتية. ${e.userMessage}\nيمكنك إرسالها مكتوبة: أرسل لـ${c.contact}: ${c.text}"
             reply.status = Status.FAILED
             return
         }
