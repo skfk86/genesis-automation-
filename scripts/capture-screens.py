@@ -197,9 +197,9 @@ def main():
     # Settings and the screens it opens.
     tap("الإعدادات", exact=True, required=True)
     scroll_shots("settings", pages=3)
-    for part in ["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "الرد التلقائي", "طريقة عمل الوكيل", "الاختصارات والمهام", "حول والتحديثات"]:
+    for k, part in enumerate(["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "الرد التلقائي", "طريقة عمل الوكيل", "الاختصارات والمهام", "حول والتحديثات"], 1):
         if tap(part, exact=True):
-            scroll_shots("settings-" + part.replace(" ", "_"), pages=3)
+            scroll_shots(f"settings-page{k}", pages=3)
             back()
     if tap("سجل المهام") or tap("History"):
         scroll_shots("history", pages=3)
