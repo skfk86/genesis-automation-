@@ -84,8 +84,14 @@ class ChatScreenReader(private val profile: ChatProfile) {
     fun read(s: ScreenSnapshot): ChatScreen {
         val input = Locator.find(s, profile.input)?.element
         val send = Locator.find(s, profile.send)?.element
+        // With an empty box WhatsApp shows the microphone where the send button was: same side.
+        val mic = if (send == null) s.visibleElements.firstOrNull { e ->
+            e.bounds.top > s.screenHeight * 0.75 && (e.resourceId?.endsWith("voice_note_btn") == true ||
+                MIC_WORDS.any { w -> e.description?.contains(w, ignoreCase = true) == true })
+        } else null
         val rtl = when {
             send != null -> send.bounds.centerX < s.screenWidth / 2
+            mic != null -> mic.bounds.centerX < s.screenWidth / 2
             input != null -> input.bounds.right < s.screenWidth * 0.9 && input.bounds.left > s.screenWidth * 0.1
             else -> false
         }
@@ -125,5 +131,6 @@ class ChatScreenReader(private val profile: ChatProfile) {
     private companion object {
         val TIME = Regex("^\\d{1,2}[:٫.]\\d{2}(\\s?[AaPp][Mm]|\\s?[صم])?$")
         val DATE_HEADER = listOf("Today", "Yesterday", "اليوم", "أمس", "الأمس")
+        val MIC_WORDS = listOf("Voice message", "رسالة صوتية", "تسجيل صوتي")
     }
 }

@@ -113,7 +113,8 @@ object Locator {
 }
 
 fun String.normalizedForMatch(): String =
-    trim().lowercase().replace(Regex("\\s+"), " ")
+    // Invisible format marks (direction marks, zero-width joiners) that apps add around text never count.
+    replace(INVISIBLE, "").replace('\u00A0', ' ').trim().lowercase().replace(Regex("\\s+"), " ")
         // Arabic letter variants that commonly differ between app versions.
         .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ى', 'ي').replace('ة', 'ه')
 
@@ -122,3 +123,5 @@ private fun String?.equalsNormalized(other: String): Boolean =
 
 private fun String?.containsNormalized(other: String): Boolean =
     this != null && other.isNotBlank() && normalizedForMatch().contains(other.normalizedForMatch())
+
+private val INVISIBLE = Regex("[\\p{Cf}]")

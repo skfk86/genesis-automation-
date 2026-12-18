@@ -96,4 +96,24 @@ class ScreenReadingTest {
         assertEquals(RiskLevel.HIGH, Step.Effect("k", Selector(texts = listOf("a")), "a", "t", "c",
             OutgoingTextProof(ChatScreenReader(ChatProfile.GENERIC), "c"), Verification.TextShown("c"), label = "l").risk)
     }
+
+    /** Right after sending in Arabic WhatsApp: no send button (the microphone took its place), marks around the text. */
+    private fun afterSend(vararg bubbles: Pair<String, Bounds>) = ScreenSnapshot("com.whatsapp",
+        listOf(
+            UiElement(1, Role.TEXT_FIELD, resourceId = "com.whatsapp:id/entry", bounds = Bounds(150, 1850, 950, 1950), editable = true),
+            UiElement(2, Role.BUTTON, resourceId = "com.whatsapp:id/voice_note_btn", description = "رسالة صوتية", bounds = Bounds(20, 1850, 130, 1950)),
+        ) + bubbles.mapIndexed { i, (t, b) -> UiElement(10 + i, Role.TEXT, text = t, resourceId = "com.whatsapp:id/message_text", bounds = b) },
+        1080, 2000, 0)
+
+    @Test
+    fun `sent message is confirmed after the send button turns into the microphone`() {
+        val proof = OutgoingTextProof(ChatScreenReader(ChatProfile.WHATSAPP), "أنا ذكاء اصطناعي صممني علي")
+        val before = afterSend("مرحبا" to Bounds(500, 400, 1040, 460))
+        val after = afterSend("مرحبا" to Bounds(500, 400, 1040, 460), "\u200Fأنا ذكاء اصطناعي صممني علي\u00A0\u00A0" to Bounds(40, 600, 700, 660))
+        assertEquals(0, proof.count(before))
+        assertEquals(1, proof.count(after))
+        assertTrue(ChatScreenReader(ChatProfile.WHATSAPP).read(after).rtl, "the microphone tells the layout side")
+        // A different, longer message that only starts the same is not this one.
+        assertEquals(0, OutgoingTextProof(ChatScreenReader(ChatProfile.WHATSAPP), "أنا").count(after))
+    }
 }
