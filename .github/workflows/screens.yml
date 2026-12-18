@@ -68,6 +68,7 @@ jobs:
         run: |
           ls -la screens
           gh release delete screens-review --yes --cleanup-tag || true
+          find screens -size 0 -delete
           gh release create screens-review screens/* --prerelease --target "$GITHUB_SHA" \
             --title "GENESIS screens for design review" \
             --notes "Screenshots of every screen from commit $GITHUB_SHA (emulator, Pixel 6 size). Not an app release."

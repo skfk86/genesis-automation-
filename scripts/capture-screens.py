@@ -132,13 +132,22 @@ def main():
     # "التالي" takes the place of "فتح الإعدادات", so tap where that button was.
     sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.service.GenesisAccessibilityService")
     sh("settings put secure accessibility_enabled 1")
-    time.sleep(4)
+    for _ in range(15):
+        bound = "GenesisAccessibilityService" in sh("dumpsys accessibility | grep -i 'bound services'")
+        if bound:
+            break
+        time.sleep(1)
+    print("[screens] accessibility bound:", bound)
+    print(sh("dumpsys accessibility | grep -iE 'bound services|enabled services' | head -4"))
+    time.sleep(2)
     shot("setup-2-accessibility-on")
     if primary is not None:
         x, y = bounds(primary)
         sh(f"input tap {x} {y}")
         time.sleep(1.5)
+    print("[screens] focused:", sh("dumpsys window | grep -m1 mCurrentFocus"))
     if find("أبقِني جاهزاً") is None:
+        shot("setup-stuck")
         raise RuntimeError("[screens] did not reach the battery step")
     shot("setup-3-battery")
     tap("ماذا أفعل؟")
