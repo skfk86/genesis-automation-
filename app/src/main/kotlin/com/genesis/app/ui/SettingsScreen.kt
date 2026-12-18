@@ -148,18 +148,33 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             )
         }
 
-        SectionLabel("الرد التلقائي")
-        var session by remember { mutableStateOf(AutoReply.current(context)) }
+        SectionLabel("وكلاء الرد")
+        var agents by remember { mutableStateOf(AutoReply.sessions(context)) }
+        LaunchedEffect(Unit) { while (true) { delay(5_000); agents = AutoReply.sessions(context) } }
         var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
         Card {
-            val s = session
-            if (s != null) {
-                StatusChip(true, "يعمل: ${s.matchedName ?: s.contact} حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies}")
-                s.style?.let { Text("الأسلوب: «$it»", color = Calm.Muted, fontSize = 13.sp) }
-                Pill("إيقاف الآن", danger = true) { AutoReply.stop(context); session = null }
+            if (agents.isEmpty()) {
+                StatusChip(false, "لا يعمل أي وكيل الآن", neutral = true)
+                Text(
+                    "لكل شخص وكيل خاص يرد عليه بسياق محادثته (حتى ${AutoReply.MAX_AGENTS} أشخاص معاً). اكتب في المحادثة مثلاً:\nرد على سناء لمدة ساعة\nثم وجّهه: رد على سناء بأني بجيها بعد المغرب",
+                    color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+                )
             } else {
-                StatusChip(false, "متوقف", neutral = true)
-                Text("اكتب في المحادثة مثلاً: رد على أحمد لمدة ساعة\nثم: رد له بشكل طبيعي وكأنك أنا", color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp)
+                StatusChip(true, "${agents.size} ${if (agents.size == 1) "وكيل يعمل" else "وكلاء يعملون"} الآن")
+                agents.forEach { s ->
+                    Column(
+                        Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🤖 ${s.matchedName ?: s.contact}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Pill("إيقاف", danger = true) { AutoReply.stop(context, s.contact); agents = AutoReply.sessions(context) }
+                        }
+                        Text("حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies} ردود", color = Calm.Muted, fontSize = 12.sp)
+                        s.style?.let { Text("تعليماته: «$it»", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+                    }
+                }
+                if (agents.size > 1) Pill("إيقاف الكل", danger = true) { AutoReply.stop(context); agents = emptyList() }
             }
             Divider()
             Text("اسمك في الردود", color = Calm.Text, fontSize = 14.sp)

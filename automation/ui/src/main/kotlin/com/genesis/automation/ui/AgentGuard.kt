@@ -15,7 +15,7 @@ object AgentGuard {
     fun needsApprovalFromLoop(c: AgentCommand): Boolean = when (c) {
         is AgentCommand.SendMessage, is AgentCommand.SendMany, is AgentCommand.ReplyEmail,
         is AgentCommand.AutoReply, is AgentCommand.AutoReplyStyle, is AgentCommand.SaveAlias -> true
-        AgentCommand.StopAutoReply, AgentCommand.OpenWhatsApp, is AgentCommand.ReadChat, AgentCommand.Missed,
+        AgentCommand.StopAutoReply, is AgentCommand.StopAutoReplyFor, AgentCommand.OpenWhatsApp, is AgentCommand.ReadChat, AgentCommand.Missed,
         is AgentCommand.SuggestReplies, is AgentCommand.Chat, AgentCommand.Unknown -> false
     }
 

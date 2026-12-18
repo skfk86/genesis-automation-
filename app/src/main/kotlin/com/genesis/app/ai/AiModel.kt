@@ -113,7 +113,7 @@ abstract class PromptedModel : AiModel {
                     val minutes = s("minutes").toIntOrNull() ?: 60
                     if (s("contact").isNotEmpty() && minutes in 1..720) AgentCommand.AutoReply(s("contact"), minutes) else AgentCommand.Unknown
                 }
-                "stop_autoreply" -> AgentCommand.StopAutoReply
+                "stop_autoreply" -> if (s("contact").isNotEmpty()) AgentCommand.StopAutoReplyFor(s("contact")) else AgentCommand.StopAutoReply
                 "chat" -> if (s("reply").isNotEmpty()) AgentCommand.Chat(s("reply").take(600)) else AgentCommand.Unknown
                 else -> AgentCommand.Unknown
             }
@@ -126,7 +126,7 @@ abstract class PromptedModel : AiModel {
             - read: read or summarise the conversation with `contact`.
             - open: just open WhatsApp.
             - autoreply: answer `contact`'s messages automatically for `minutes` (number, default 60, max 720).
-            - stop_autoreply: stop automatic replies.
+            - stop_autoreply: stop automatic replies; put the person in `contact` when the user names one, else leave it empty (stops all).
             - chat: the user is just talking (greeting, thanks, a question about you or about anything). Put a short,
               friendly answer in `reply`, in the user's language and dialect. You are GENESIS, a WhatsApp agent on
               their phone: you can send a message, read or summarise a chat, open WhatsApp, schedule any of these
