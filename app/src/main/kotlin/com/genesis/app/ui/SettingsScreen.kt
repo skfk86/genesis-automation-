@@ -177,6 +177,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Segmented(listOf("سودانية", "فصحى بسيطة", "مثل الطرف الآخر"), dialects.indexOf(dialect).coerceAtLeast(0)) { i ->
                 dialect = dialects[i]; Prefs.setReplyDialect(context, dialect)
             }
+            Text("علامة الرد الآلي", color = Calm.Text, fontSize = 14.sp)
+            val marks = listOf(com.genesis.app.autoreply.AutoReply.MARK_NONE, com.genesis.app.autoreply.AutoReply.MARK_ROBOT, com.genesis.app.autoreply.AutoReply.MARK_PREFIX)
+            var mark by remember { mutableStateOf(Prefs.replyMarker(context)) }
+            Segmented(listOf("بدون علامة", "🤖 بالنهاية", "(رد آلي)"), marks.indexOf(mark).coerceAtLeast(0)) { i ->
+                mark = marks[i]; Prefs.setReplyMarker(context, mark)
+            }
         }
 
         SectionLabel("طريقة عمل الوكيل")

@@ -875,7 +875,7 @@ class Agent(private val appContext: Context) {
         val s = AutoReply.start(appContext, target, c.minutes, Prefs.ownerName(appContext))
         val ai = if (model() != null) "أكتب الردود بالذكاء الاصطناعي، قصيرة وبلا وعود" else "بدون مفتاح ذكاء اصطناعي سأرسل رداً واحداً ثابتاً: «${s.owner} مشغول الآن وسيرد عليك قريباً»"
         reply.text = "بدأ الرد التلقائي على $target حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
-            "• $ai، وتبدأ كل رسالة بـ «(رد آلي)».\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\nللإيقاف اكتب: أوقف الرد التلقائي"
+            "• $ai${when (Prefs.replyMarker(appContext)) { AutoReply.MARK_PREFIX -> "، وتبدأ كل رسالة بـ «(رد آلي)»"; AutoReply.MARK_ROBOT -> "، وتنتهي كل رسالة بـ 🤖"; else -> "، بلا أي علامة" }}.\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\nللإيقاف اكتب: أوقف الرد التلقائي"
         reply.status = Status.DONE
     }
 

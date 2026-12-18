@@ -43,13 +43,26 @@ data class AutoReplySession(
 /**
  * "رد على أحمد لمدة ساعة": answers one person's WhatsApp messages from the notification itself
  * (the same "Reply" a person uses in the notification shade). Nothing on screen moves, and it
- * works with the phone locked. Every reply starts with "(رد آلي)" so the other person knows.
+ * works with the phone locked. The owner chooses in Settings whether replies carry "(رد آلي)", a 🤖, or no marker.
  * Ends on time, after [AutoReplySession.maxReplies], when the owner writes in that chat
  * themselves, or when stopped ("أوقف الرد التلقائي" or Settings).
  */
 object AutoReply {
 
     const val PREFIX = "(رد آلي) "
+    const val MARK_PREFIX = "prefix"
+    const val MARK_ROBOT = "robot"
+    const val MARK_NONE = "none"
+
+    /** The reply as sent, with the marker the owner chose in Settings. */
+    fun marked(body: String, mode: String): String = when (mode) {
+        MARK_PREFIX -> PREFIX + body
+        MARK_ROBOT -> "$body 🤖"
+        else -> body
+    }
+
+    /** What we sent in this session, so our own messages (marker or not) are never mistaken for the owner's. */
+    private val sentTexts = ArrayDeque<String>()
     const val DEFAULT_MAX = 10
     private const val PREFS = "genesis_autoreply"
     private const val KEY = "session"
@@ -137,7 +150,7 @@ object AutoReply {
         if (last.person == null || sender == null) {
             // The newest message is ours. If it is not our auto-reply, the owner wrote: hand over.
             val text = last.text?.toString()?.trim().orEmpty()
-            if (lastSentText != null && text.isNotEmpty() && !text.startsWith(PREFIX.trim())) end(context, "رددتَ بنفسك")
+            if (lastSentText != null && text.isNotEmpty() && sentTexts.none { it.trim() == text }) end(context, "رددتَ بنفسك")
             return
         }
         val fresh = messages.filter { it.person != null && it.timestamp > maxOf(session.lastHandled, session.startMillis - 60_000) }
@@ -147,7 +160,7 @@ object AutoReply {
         if (history.isEmpty()) {
             messages.filter { it !in fresh }.forEach { m ->
                 val t = m.text?.toString()?.trim().orEmpty()
-                if (t.isNotEmpty()) history += (m.person != null) to t.removePrefix(PREFIX.trim()).trim()
+                if (t.isNotEmpty()) history += (m.person != null) to t.removePrefix(PREFIX.trim()).removeSuffix("🤖").trim()
             }
         }
         val action = replyAction(n) ?: return
@@ -178,9 +191,10 @@ object AutoReply {
                     .getOrNull()?.takeIf { it.isNotBlank() }
             } else null
             val body = text ?: if (session.sent == 0) "${session.owner} مشغول الآن وسيرد عليك قريباً." else return@launch
-            val full = PREFIX + body
+            val full = marked(body, com.genesis.app.ui.Prefs.replyMarker(context))
             if (send(context, action, full)) {
                 lastSentText = full
+                sentTexts.addLast(full); while (sentTexts.size > 20) sentTexts.removeFirst()
                 history += false to body
                 val now = current(context) ?: return@launch
                 save(context, now.copy(sent = now.sent + 1))

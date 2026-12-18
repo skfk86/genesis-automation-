@@ -67,6 +67,9 @@ internal object Prefs {
     /** Dialect of AI auto-replies: Sudanese by default (the owner's own), plain Arabic, or the contact's. */
     fun replyDialect(c: Context) = p(c).getString("reply_dialect", null) ?: com.genesis.app.ai.AiModel.DIALECT_SUDANESE
     fun setReplyDialect(c: Context, d: String) = p(c).edit().putString("reply_dialect", d).apply()
+    /** Auto-reply marker: "prefix" = (رد آلي) at the start, "robot" = 🤖 at the end, "none" (owner's choice, 2026-12-18). */
+    fun replyMarker(c: Context) = p(c).getString("reply_marker", null) ?: com.genesis.app.autoreply.AutoReply.MARK_NONE
+    fun setReplyMarker(c: Context, m: String) = p(c).edit().putString("reply_marker", m).apply()
     /** The model chosen for an AI provider (by enum name); null = its default. */
     fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
     fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
