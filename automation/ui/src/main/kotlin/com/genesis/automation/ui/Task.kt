@@ -13,7 +13,7 @@ sealed interface Step {
     val label: String
 
     /** Brings the app to the front. [fresh] restarts it on its home screen instead of resuming the last screen. */
-    data class Launch(val packageName: String, override val label: String = "open $packageName", val fresh: Boolean = false, val uri: String? = null) : Step
+    data class Launch(val packageName: String, override val label: String = "open $packageName", val fresh: Boolean = false, val uri: String? = null, val share: ShareSpec? = null) : Step
 
     data class Tap(val target: Selector, override val label: String) : Step
 

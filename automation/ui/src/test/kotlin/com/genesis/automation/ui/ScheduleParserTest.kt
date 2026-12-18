@@ -45,4 +45,23 @@ class ScheduleParserTest {
         assertNull(ScheduleParser.extract("بعد ساعة", now))
         assertNull(ScheduleParser.extract("الساعة 25 أرسل لأحمد: هلا", now))
     }
+
+    @Test fun recurring() {
+        // Wednesday 17 Dec 2025, 10:00
+        val now = java.time.ZonedDateTime.of(2025, 12, 17, 10, 0, 0, 0, java.time.ZoneId.of("Africa/Khartoum"))
+        val daily = ScheduleParser.extract("كل يوم الساعة 8 صباحاً /صباح", now)!!
+        kotlin.test.assertEquals(1, daily.repeatDays)
+        kotlin.test.assertEquals("/صباح", daily.command)
+        kotlin.test.assertEquals(18, daily.at.dayOfMonth); kotlin.test.assertEquals(8, daily.at.hour)
+        val d2 = ScheduleParser.extract("يومياً الساعة 9 مساءً ماذا فاتني؟", now)!!
+        kotlin.test.assertEquals(17, d2.at.dayOfMonth); kotlin.test.assertEquals(21, d2.at.hour)
+        val weekly = ScheduleParser.extract("كل جمعة الساعة 10 صباحاً أرسل لأمي: جمعة مباركة", now)!!
+        kotlin.test.assertEquals(7, weekly.repeatDays)
+        kotlin.test.assertEquals(java.time.DayOfWeek.FRIDAY, weekly.at.dayOfWeek)
+        kotlin.test.assertEquals(19, weekly.at.dayOfMonth)
+        kotlin.test.assertEquals("أرسل لأمي: جمعة مباركة", weekly.command)
+        val wed = ScheduleParser.extract("كل يوم أربعاء الساعة 9 صباحاً ماذا فاتني؟", now)!!
+        kotlin.test.assertEquals(24, wed.at.dayOfMonth)
+        kotlin.test.assertEquals(0, ScheduleParser.extract("بعد ساعة أرسل لأحمد: هلا", now)!!.repeatDays)
+    }
 }

@@ -11,7 +11,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -55,35 +54,95 @@ internal class Overlays(private val context: Context) {
 
     // ---- curtain ----
 
-    fun showCurtain(title: String, onStop: () -> Unit) {
+    private var stepRows: MutableList<Pair<StepDot, TextView>> = mutableListOf()
+    private var stepList: LinearLayout? = null
+    private var progressFill: View? = null
+    private var progressTrack: FrameLayout? = null
+    private var elapsedText: TextView? = null
+    private var startedAt = 0L
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            val s = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
+            elapsedText?.text = "يعمل الآن · ${arabicDigits(s / 60)}:${arabicDigits(s % 60).padStart(2, '٠')}"
+            if (curtain != null) ticker.postDelayed(this, 1000)
+        }
+    }
+
+    /**
+     * The working screen: what the person asked, the plan as a live list of steps (done, now,
+     * next), elapsed time and the stop button. Fully opaque, so nothing of the app shows through.
+     */
+    fun showCurtain(title: String, goal: String?, steps: List<String>, onStop: () -> Unit) {
         if (curtain != null) return
+        startedAt = System.currentTimeMillis()
         val root = FrameLayout(context).apply {
             setBackgroundColor(CURTAIN)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             // Touches on the curtain are absorbed so they cannot land in WhatsApp by mistake.
             isClickable = true
         }
-        val center = LinearLayout(context).apply {
+        val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(56), dp(24), 0)
         }
-        val orb = View(context).apply { background = orbDrawable() }
-        center.addView(orb, LinearLayout.LayoutParams(dp(96), dp(96)))
-        center.addView(text(title, 24f, TEXT, medium).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(26), 0, 0)
+
+        // Header: the agent's core, its name, live status and time.
+        val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val core = CoreView(context)
+        header.addView(core, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val names = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
+        names.addView(text("GENESIS", 14f, TEXT, semibold).apply { letterSpacing = 0.12f })
+        elapsedText = text("يعمل الآن", 12f, ACCENT, regular)
+        names.addView(elapsedText)
+        header.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(text("الشاشة محمية", 11f, MUTED, medium).apply {
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = rounded(SURFACE_2, dp(12).toFloat())
         })
-        stepText = text("", 15f, MUTED, regular).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(32), dp(12), dp(32), 0)
-            maxLines = 3
+        column.addView(header)
+
+        // The request.
+        column.addView(text("المهمة", 12f, MUTED, regular).apply { setPadding(0, dp(30), 0, dp(6)) })
+        column.addView(text(goal?.takeIf { it.isNotBlank() } ?: title, 21f, TEXT, medium).apply {
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.25f)
+            textDirection = View.TEXT_DIRECTION_ANY_RTL
+        })
+
+        // The plan, live.
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(18))
+            background = rounded(SURFACE, dp(24).toFloat())
+        }
+        val cardHead = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        cardHead.addView(text("خطوات التنفيذ", 14f, TEXT, medium), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        counterText = text("", 13f, MUTED, regular)
+        cardHead.addView(counterText)
+        card.addView(cardHead)
+        val track = FrameLayout(context).apply { background = rounded(SURFACE_2, dp(2).toFloat()) }
+        val fill = View(context).apply { background = rounded(ACCENT, dp(2).toFloat()); pivotX = 0f }
+        track.addView(fill, FrameLayout.LayoutParams(0, dp(4), Gravity.START))
+        card.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)).apply { topMargin = dp(12); bottomMargin = dp(8) })
+        progressTrack = track; progressFill = fill
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(ScrollView(context).apply { addView(list); isVerticalScrollBarEnabled = false },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        stepList = list
+        stepRows = mutableListOf()
+        steps.forEach { addStepRow(it) }
+        column.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(26) })
+
+        stepText = text("أتحقق من الشاشة بعد كل خطوة قبل أن أكمل", 12f, MUTED, regular).apply {
+            setPadding(dp(4), dp(14), dp(4), 0)
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        center.addView(stepText)
-        counterText = text("", 13f, MUTED, regular).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
-        center.addView(counterText)
-        root.addView(center, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
-            bottomMargin = dp(80)
+        column.addView(stepText)
+        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            bottomMargin = dp(150)
         })
 
         val bottom = LinearLayout(context).apply {
@@ -118,19 +177,165 @@ internal class Overlays(private val context: Context) {
         wm.addView(root, lp)
         curtain = root
         curtainParams = lp
-        orbAnimator = ValueAnimator.ofFloat(0.9f, 1.06f).apply {
-            duration = 1400
-            repeatMode = ValueAnimator.REVERSE
+        // One clock drives every animation on the curtain (the core's ring and the running step).
+        orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1200
             repeatCount = ValueAnimator.INFINITE
-            interpolator = AccelerateDecelerateInterpolator()
-            addUpdateListener { a -> val v = a.animatedValue as Float; orb.scaleX = v; orb.scaleY = v }
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { a ->
+                val v = a.animatedValue as Float
+                core.phase = v; core.invalidate()
+                stepRows.forEach { (dot, _) -> if (dot.state == StepDot.RUNNING) { dot.phase = v; dot.invalidate() } }
+            }
             start()
         }
+        ticker.post(tick)
+    }
+
+    /**
+     * The floating panel (default): a compact card at the top of the screen, like the chat's thinking
+     * view, while the app stays visible underneath and the rest of the screen stays free. Shows the
+     * task, the step running now, progress, a "steps" toggle for the full list, and stop.
+     * A touch anywhere outside the panel calls [onOutsideTouch] (the service stops the task, unless
+     * the touch is one of our own gestures).
+     */
+    fun showPanel(title: String, goal: String?, steps: List<String>, onStop: () -> Unit, onOutsideTouch: () -> Unit) {
+        if (curtain != null) return
+        startedAt = System.currentTimeMillis()
+        val root = object : LinearLayout(context) {
+            override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+                if (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) { onOutsideTouch(); return false }
+                return super.onTouchEvent(event)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                setColor(PANEL); cornerRadius = dp(24).toFloat(); setStroke(dp(1), BORDER)
+            }
+            elevation = dp(12).toFloat()
+            isClickable = true
+        }
+        // Header: core, name + timer, stop.
+        val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val core = CoreView(context)
+        header.addView(core, LinearLayout.LayoutParams(dp(34), dp(34)))
+        val names = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(10), 0) }
+        names.addView(text(goal?.takeIf { it.isNotBlank() } ?: title, 14f, TEXT, medium).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_ANY_RTL
+        })
+        elapsedText = text("يعمل الآن", 11f, ACCENT, regular)
+        names.addView(elapsedText)
+        header.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(text("■ إيقاف", 13f, Color.WHITE, semibold).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = rounded(STOP, dp(18).toFloat())
+            contentDescription = "أوقف الآن"
+            isClickable = true; isFocusable = true
+            setOnClickListener { onStop() }
+        })
+        root.addView(header)
+
+        // Progress and the step running now.
+        val track = FrameLayout(context).apply { background = rounded(SURFACE_2, dp(2).toFloat()) }
+        val fill = View(context).apply { background = rounded(ACCENT, dp(2).toFloat()); pivotX = 0f }
+        track.addView(fill, FrameLayout.LayoutParams(0, dp(3), Gravity.START))
+        root.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)).apply { topMargin = dp(12) })
+        progressTrack = track; progressFill = fill
+
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
+        stepText = text("أبدأ…", 13f, TEXT, regular).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        row.addView(stepText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        counterText = text("", 12f, MUTED, regular)
+        row.addView(counterText)
+        val toggle = text("  الخطوات ▾", 12f, ACCENT, medium).apply { isClickable = true; contentDescription = "عرض الخطوات" }
+        row.addView(toggle)
+        root.addView(row)
+
+        // Full step list, folded by default (like the chat's thinking panel).
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(0, dp(6), 0, 0) }
+        root.addView(list)
+        stepList = list
+        stepRows = mutableListOf()
+        steps.forEach { addStepRow(it) }
+        toggle.setOnClickListener {
+            val open = list.visibility != View.VISIBLE
+            list.visibility = if (open) View.VISIBLE else View.GONE
+            toggle.text = if (open) "  إخفاء ▴" else "  الخطوات ▾"
+        }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP
+            // Clear of the status bar, with side margins so it reads as a floating card.
+            y = dp(36)
+            horizontalMargin = 0.03f
+        }
+        wm.addView(root, lp)
+        curtain = root
+        curtainParams = lp
+        compact = true
+        orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1200
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { a ->
+                val v = a.animatedValue as Float
+                core.phase = v; core.invalidate()
+                stepRows.forEach { (dot, _) -> if (dot.state == StepDot.RUNNING) { dot.phase = v; dot.invalidate() } }
+            }
+            start()
+        }
+        ticker.post(tick)
+    }
+
+    /** True while the floating panel (not the full curtain) is up. */
+    var compact = false
+        private set
+
+    private fun addStepRow(label: String) {
+        val list = stepList ?: return
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(9), 0, dp(9))
+        }
+        val dot = StepDot(context)
+        row.addView(dot, LinearLayout.LayoutParams(dp(18), dp(18)))
+        val tv = text(label, 15f, MUTED, regular).apply { setPadding(dp(12), 0, 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        list.addView(row)
+        stepRows += dot to tv
     }
 
     fun updateCurtain(step: String, index: Int, total: Int) {
-        stepText?.text = step
-        counterText?.text = if (total > 0) "الخطوة ${arabicDigits(index + 1)} من ${arabicDigits(total)}" else ""
+        // Steps not known in advance (a plan that grows) are added as they start.
+        while (stepRows.size < total || stepRows.size <= index) addStepRow(if (stepRows.size == index) step else "…")
+        stepRows.forEachIndexed { i, (dot, tv) ->
+            dot.state = when { i < index -> StepDot.DONE; i == index -> StepDot.RUNNING; else -> StepDot.PENDING }
+            dot.invalidate()
+            tv.setTextColor(if (i <= index) TEXT else MUTED)
+            tv.typeface = if (i == index) medium else regular
+        }
+        if (compact) stepText?.text = step
+        val n = maxOf(total, stepRows.size)
+        counterText?.text = if (n > 0) "${arabicDigits(index + 1)} / ${arabicDigits(n)}" else ""
+        val track = progressTrack
+        val fill = progressFill
+        if (track != null && fill != null) track.post {
+            val w = (track.width * (index + 0.5f) / n.coerceAtLeast(1)).toInt()
+            fill.layoutParams = fill.layoutParams.apply { width = w }
+            fill.requestLayout()
+        }
     }
 
     /** While one of our own gestures plays, the curtain must let it through to WhatsApp. */
@@ -143,11 +348,18 @@ internal class Overlays(private val context: Context) {
     }
 
     fun hideCurtain() {
+        ticker.removeCallbacks(tick)
+        stepRows = mutableListOf()
+        stepList = null
+        progressFill = null
+        progressTrack = null
+        elapsedText = null
         orbAnimator?.cancel()
         orbAnimator = null
         curtain?.let { runCatching { wm.removeView(it) } }
         curtain = null
         curtainParams = null
+        compact = false
         stepText = null
         counterText = null
     }
@@ -225,14 +437,6 @@ internal class Overlays(private val context: Context) {
         setOnClickListener { onClick() }
     }
 
-    private fun orbDrawable() = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        gradientType = GradientDrawable.RADIAL_GRADIENT
-        colors = intArrayOf(Color.WHITE, ACCENT, ORB_EDGE)
-        gradientRadius = dp(60).toFloat()
-        setGradientCenter(0.35f, 0.3f)
-    }
-
     private fun rounded(color: Int, radius: Float) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = radius
@@ -240,9 +444,66 @@ internal class Overlays(private val context: Context) {
 
     private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
 
+    /** The agent's core: the Calm orb with a ring that turns while it works. */
+    private class CoreView(context: Context) : View(context) {
+        var phase = 0f
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val w = width.toFloat(); val r = w / 2
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.shader = android.graphics.RadialGradient(w * 0.35f, w * 0.3f, w * 0.75f,
+                intArrayOf(Color.WHITE, ACCENT, ORB_EDGE), floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawCircle(r, r, r * 0.62f, paint)
+            paint.shader = null
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = w * 0.06f
+            paint.strokeCap = android.graphics.Paint.Cap.ROUND
+            paint.color = Color.argb(46, 94, 219, 166)
+            val inset = paint.strokeWidth
+            val oval = android.graphics.RectF(inset, inset, w - inset, w - inset)
+            canvas.drawOval(oval, paint)
+            paint.color = ACCENT
+            canvas.drawArc(oval, phase * 360f, 100f, false, paint)
+        }
+    }
+
+    /** A step's state: hollow (next), turning arc (now), mint check (done). */
+    private class StepDot(context: Context) : View(context) {
+        var state = PENDING
+        var phase = 0f
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val w = width.toFloat(); val r = w / 2
+            paint.strokeCap = android.graphics.Paint.Cap.ROUND
+            when (state) {
+                DONE -> {
+                    paint.style = android.graphics.Paint.Style.FILL; paint.color = ACCENT
+                    canvas.drawCircle(r, r, r, paint)
+                    paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = w * 0.12f; paint.color = ON_ACCENT
+                    val path = android.graphics.Path().apply { moveTo(w * 0.28f, w * 0.52f); lineTo(w * 0.44f, w * 0.68f); lineTo(w * 0.74f, w * 0.36f) }
+                    canvas.drawPath(path, paint)
+                }
+                RUNNING -> {
+                    paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = w * 0.13f
+                    val inset = paint.strokeWidth / 2
+                    val oval = android.graphics.RectF(inset, inset, w - inset, w - inset)
+                    paint.color = Color.argb(50, 94, 219, 166); canvas.drawOval(oval, paint)
+                    paint.color = ACCENT; canvas.drawArc(oval, phase * 360f, 110f, false, paint)
+                }
+                else -> {
+                    paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = w * 0.1f; paint.color = BORDER
+                    canvas.drawCircle(r, r, r - paint.strokeWidth, paint)
+                }
+            }
+        }
+        companion object { const val PENDING = 0; const val RUNNING = 1; const val DONE = 2 }
+    }
+
     private companion object {
+        val BORDER = Color.parseColor("#FF34312D")
         val CURTAIN = Color.parseColor("#FF0E0D0C") // fully opaque: nothing of the app shows through
         val SURFACE = Color.parseColor("#FF1B1A18")
+        val PANEL = Color.parseColor("#F21B1A18") // almost opaque card, floating over the app
         val SURFACE_2 = Color.parseColor("#FF262421")
         val TEXT = Color.parseColor("#FFF4F1EC")
         val MUTED = Color.parseColor("#FFB3ADA3")

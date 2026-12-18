@@ -126,7 +126,7 @@ object NotificationChats {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             val chat = list().firstOrNull { it.title == title }
-            if (chat == null) return true // WhatsApp cleared the notification after the reply: it was taken
+            if (chat == null) return false // cleared: likely sent, but not proof, so we do not claim it
             if (chat.messages.any { (sender, t) -> sender == null && t.trim() == text.trim() }) return true
             delay(250)
         }

@@ -20,6 +20,7 @@ rootProject.name = "genesis"
 include(
     ":core:model",
     ":automation:ui",
+    ":extensions",
 )
 
 // Android modules need an Android SDK. CI always builds them. Locally they are skipped

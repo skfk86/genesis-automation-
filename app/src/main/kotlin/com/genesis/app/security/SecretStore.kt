@@ -1,5 +1,6 @@
 package com.genesis.app.security
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -19,11 +20,23 @@ class SecretStore(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("genesis_secrets", Context.MODE_PRIVATE)
 
+    @SuppressLint("ApplySharedPref")
     fun put(name: String, value: String?) {
-        if (value.isNullOrBlank()) { prefs.edit().remove(name).apply(); return }
+        // commit(), not apply(): the write is on disk before we return, so killing the app right
+        // after saving (or an update that restarts it) cannot lose the key.
+        if (value.isNullOrBlank()) { prefs.edit().remove(name).commit(); return }
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         val data = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(name, Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+        prefs.edit().putString(name, Base64.encodeToString(data, Base64.NO_WRAP)).commit()
+    }
+
+    /** Saved and readable, saved but can no longer be decrypted, or not saved at all. */
+    enum class State { OK, UNREADABLE, MISSING }
+
+    fun state(name: String): State = when {
+        !has(name) -> State.MISSING
+        get(name) != null -> State.OK
+        else -> State.UNREADABLE
     }
 
     fun get(name: String): String? = runCatching {
@@ -36,7 +49,11 @@ class SecretStore(context: Context) {
 
     fun has(name: String): Boolean = prefs.contains(name)
 
-    private fun key(): SecretKey {
+    // Synchronized: two first-time callers must not each create a key (the second would replace
+    // the first in the Keystore, and whatever the first encrypted could never be read again).
+    private fun key(): SecretKey = lock.let { synchronized(it) { keyLocked() } }
+
+    private fun keyLocked(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
@@ -51,8 +68,12 @@ class SecretStore(context: Context) {
     }
 
     companion object {
+        private val lock = Any()
         const val CLAUDE_KEY = "claude_api_key"
         const val GROQ_KEY = "groq_api_key"
+        const val OPENROUTER_KEY = "openrouter_api_key"
+        const val GEMINI_KEY = "gemini_api_key"
+        const val DEEPSEEK_KEY = "deepseek_api_key"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "genesis_secret_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

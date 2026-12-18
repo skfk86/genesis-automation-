@@ -50,14 +50,23 @@ object WhatsAppRecipes {
      * The distinct names on the search results screen that contain [name] (for "which one?").
      * Short, non-editable texts only, so message previews and the search field are left out.
      */
-    fun candidateNames(screen: ScreenSnapshot, name: String, max: Int = 5): List<String> =
-        screen.elements.asSequence()
-            .filter { !it.editable }
-            .mapNotNull { it.text?.trim() }
+    fun candidateNames(screen: ScreenSnapshot, name: String, max: Int = 5): List<String> {
+        val texts = screen.elements.filter { !it.editable && it.text != null }
+        // WhatsApp marks the contact name in each result row; when those ids are there, trust only them,
+        // so message previews ("Meta AI: …", "من Meta AI") never turn into fake people.
+        val named = texts.filter { it.resourceId?.contains("contact_name") == true || it.resourceId?.endsWith("/conversations_row_contact_name") == true }
+        val pool = (named.ifEmpty { texts.filter { it.resourceId?.contains("message") != true } })
+        return pool.asSequence()
+            .mapNotNull { it.text?.trim()?.trimEnd(':', '：')?.trim() }
             .filter { it.contains(name) && it.length <= 40 && '\n' !in it }
+            .filter { t -> PREVIEW_PREFIXES.none { t.startsWith(it) } }
             .distinct()
             .take(max)
             .toList()
+    }
+
+    /** Words WhatsApp puts before a name in previews and system lines, never part of a contact name. */
+    private val PREVIEW_PREFIXES = listOf("من ", "إلى ", "الى ", "أنت:", "You:", "From ", "To ")
 
     /** The open conversation shows [name] in its title bar. */
     fun conversationTitle(name: String) = Selector(
@@ -166,4 +175,53 @@ object WhatsAppRecipes {
             ),
         )
     }
+
+    /** WhatsApp's send button on the media preview, or "Send" in the document dialog. */
+    fun mediaSend(pkg: String) = Selector(
+        resourceIds = listOf(id(pkg, "send"), "android:id/button1"),
+        descriptions = listOf("Send", "إرسال", "ارسال"),
+        texts = listOf("Send", "SEND", "إرسال", "ارسال"),
+        roles = setOf(Role.BUTTON, Role.IMAGE),
+    )
+
+    /**
+     * Sends a picture or file to [phone] (digits with country code): Android's share to WhatsApp
+     * with the chat's number opens the send preview for that one chat, then send is tapped once
+     * after approval. Proof: WhatsApp is back in the conversation (its message box shows).
+     */
+    fun sendMediaByPhone(taskId: String, contact: String, phone: String, file: ShareSpec, effectKey: String, pkg: String = PACKAGE): UiTask {
+        val digits = phone.filter { it.isDigit() }
+        require(digits.length in 7..15) { "phone must have a country code" }
+        val p = profile(pkg)
+        val send = mediaSend(pkg)
+        return UiTask(
+            id = taskId,
+            name = "whatsapp: send file (direct)",
+            allowedPackages = setOf(pkg),
+            steps = listOf(
+                Step.Launch(pkg, STEP_OPEN_DIRECT, share = file.copy(jid = "$digits@s.whatsapp.net")),
+                Step.WaitFor(Verification.All(listOf(Verification.InApp(pkg), Verification.ElementPresent(send))), STEP_VERIFY),
+                Step.Effect(
+                    key = effectKey,
+                    action = send,
+                    app = "واتساب",
+                    title = "إرسال ${file.label} إلى ${contact.trim()}",
+                    content = listOfNotNull(file.label, file.caption).joinToString(" · "),
+                    proof = BackInChatProof(p),
+                    notDeliveredEvidence = Verification.ElementPresent(send),
+                    label = STEP_SEND,
+                    confirmTimeoutMillis = 12_000,
+                ),
+            ),
+        )
+    }
+}
+
+/** A file to hand to an app with Android's share: content [uri], its [mime] type, optional chat and caption. */
+data class ShareSpec(val uri: String, val mime: String, val label: String, val caption: String? = null, val jid: String? = null)
+
+/** After sending from the preview, WhatsApp returns to the conversation: its message box shows again. */
+class BackInChatProof(private val p: ChatProfile) : EffectProof {
+    override val label = "back in the conversation after sending"
+    override fun count(s: ScreenSnapshot) = if (Verification.ElementPresent(p.input).check(s)) 1 else 0
 }

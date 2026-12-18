@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the outbox: copies of files the person picked to send. Nothing else is shared. -->
+<paths>
+    <files-path name="outbox" path="outbox/" />
+</paths>

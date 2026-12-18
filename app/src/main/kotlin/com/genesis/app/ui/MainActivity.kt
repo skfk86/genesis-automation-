@@ -6,6 +6,7 @@ import kotlinx.serialization.builtins.serializer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        askForNotificationsOnce()
         setContent {
             CalmTheme {
                 val rtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
@@ -39,7 +41,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY }
+/** Android 13+: GENESIS may only notify after the person allows it. Asked once; Settings can change it later. */
+private fun ComponentActivity.askForNotificationsOnce() {
+    if (android.os.Build.VERSION.SDK_INT < 33) return
+    if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+    val prefs = getSharedPreferences("genesis", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("asked_notifications", false)) return
+    prefs.edit().putBoolean("asked_notifications", true).apply()
+    registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+        .launch(android.Manifest.permission.POST_NOTIFICATIONS)
+}
+
+private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS }
 
 internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
@@ -51,6 +64,39 @@ internal object Prefs {
     /** How auto-replies name the phone's owner ("علوش مشغول الآن…"). */
     fun ownerName(c: Context) = p(c).getString("owner_name", null)?.takeIf { it.isNotBlank() } ?: "صاحب الرقم"
     fun setOwnerName(c: Context, name: String) = p(c).edit().putString("owner_name", name.trim()).apply()
+    /** Dialect of AI auto-replies: Sudanese by default (the owner's own), plain Arabic, or the contact's. */
+    fun replyDialect(c: Context) = p(c).getString("reply_dialect", null) ?: com.genesis.app.ai.AiModel.DIALECT_SUDANESE
+    fun setReplyDialect(c: Context, d: String) = p(c).edit().putString("reply_dialect", d).apply()
+    /** Auto-reply marker: "prefix" = (رد آلي) at the start, "robot" = 🤖 at the end, "none" (owner's choice, 2026-12-18). */
+    fun replyMarker(c: Context) = p(c).getString("reply_marker", null) ?: com.genesis.app.autoreply.AutoReply.MARK_NONE
+    fun setReplyMarker(c: Context, m: String) = p(c).edit().putString("reply_marker", m).apply()
+    /** The model chosen for an AI provider (by enum name); null = its default. */
+    fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
+    fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
+    /** Plan mode (like OpenCode's plan agent): show the plan and wait for "go" before doing anything. */
+    /** The agent may search the web and read pages (read-only). On by default. */
+    fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
+    fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
+    fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
+    /** How a task shows while it drives another app: "curtain" (covers the screen, default: owner chose it 2026-12-18) or "panel" (floating card). */
+    fun workView(c: Context) = p(c).getString("work_view", null) ?: "curtain"
+    fun setWorkView(c: Context, v: String) = p(c).edit().putString("work_view", v).apply()
+    fun setPlanMode(c: Context, on: Boolean) = p(c).edit().putBoolean("plan_mode", on).apply()
+    /** Standing instructions the agent follows every time (like OpenCode's AGENTS.md). */
+    fun instructions(c: Context): String = p(c).getString("instructions", null).orEmpty()
+    fun setInstructions(c: Context, text: String) = p(c).edit().putString("instructions", text.take(1500)).apply()
+    /** Saved short commands: "/name" -> the request it stands for. */
+    fun commands(c: Context): Map<String, String> = runCatching {
+        kotlinx.serialization.json.Json.decodeFromString(ALIASES, p(c).getString("commands", null) ?: "{}")
+    }.getOrDefault(emptyMap())
+    fun saveCommand(c: Context, name: String, template: String) {
+        val m = commands(c).toMutableMap().apply { put(name.trim().removePrefix("/"), template.trim()) }
+        p(c).edit().putString("commands", kotlinx.serialization.json.Json.encodeToString(ALIASES, m.toMap())).apply()
+    }
+    fun removeCommand(c: Context, name: String) {
+        val m = commands(c) - name
+        p(c).edit().putString("commands", kotlinx.serialization.json.Json.encodeToString(ALIASES, m)).apply()
+    }
     private val ALIASES = MapSerializer(String.serializer(), String.serializer())
     /** Short names: "أبوي" -> the contact as saved in WhatsApp. */
     /** The last person (and message) handled, for "أرسل لها مرة أخرى". Stays on the phone. */
@@ -81,16 +127,36 @@ private fun AppRoot() {
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
     // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
     androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
-    when (screen) {
+    // Screens slide in from the reading side and fade, so moving between them feels like one app.
+    androidx.compose.animation.AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            val forward = targetState.ordinal > initialState.ordinal
+            val enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { w -> if (forward) -w / 5 else w / 5 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220))
+            val exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
+            enter togetherWith exit
+        },
+        label = "screen",
+    ) { current ->
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Calm.Bg)) {
+    when (current) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
         Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
         Screen.SETTINGS -> {
             BackHandler { screen = Screen.CHAT }
-            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY })
+            SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY },
+                onOpenExtensions = { screen = Screen.EXTENSIONS })
+        }
+        Screen.EXTENSIONS -> {
+            BackHandler { screen = Screen.SETTINGS }
+            ExtensionsScreen(onBack = { screen = Screen.SETTINGS })
         }
         Screen.HISTORY -> {
             BackHandler { screen = Screen.SETTINGS }
             HistoryScreen(onBack = { screen = Screen.SETTINGS })
         }
+    }
+    }
     }
 }

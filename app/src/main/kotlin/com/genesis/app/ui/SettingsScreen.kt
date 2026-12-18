@@ -47,12 +47,13 @@ import com.genesis.app.agent.Scheduler
 import com.genesis.app.autoreply.AutoReply
 import com.genesis.app.contacts.ContactsLookup
 import com.genesis.app.engine.Engine
+import com.genesis.app.ai.AiModel
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
@@ -76,19 +77,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Header
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("الإعدادات", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
-                Text(if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة", color = if (ready == 3) Calm.Accent else Calm.Amber, fontSize = 13.sp)
-            }
-        }
+        val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
+        ScreenHeader(
+            "الإعدادات", if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة",
+            subtitleColor = if (ready == 3) Calm.Accent else Calm.Amber, onBack = onBack,
+        )
 
         // A new version (or an update in progress) goes first, so the chat banner lands right on it.
         val updateOnTop = com.genesis.app.update.Updater.available != null
@@ -104,6 +97,20 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Column(Modifier.weight(1f)) {
                 Text("سجل المهام", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("كل ما فعلتُه، ومتى، وهل نجح", color = Calm.Muted, fontSize = 13.sp)
+            }
+            Text("←", color = Calm.Accent, fontSize = 18.sp)
+        }
+
+        // Skills and connectors (GitHub, any MCP server).
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Calm.Surface)
+                .border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenExtensions).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("المهارات والموصلات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("اربط GitHub وأي خادم MCP، وأضف مهارات جديدة", color = Calm.Muted, fontSize = 13.sp)
             }
             Text("←", color = Calm.Accent, fontSize = 18.sp)
         }
@@ -141,18 +148,33 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             )
         }
 
-        SectionLabel("الرد التلقائي")
-        var session by remember { mutableStateOf(AutoReply.current(context)) }
+        SectionLabel("وكلاء الرد")
+        var agents by remember { mutableStateOf(AutoReply.sessions(context)) }
+        LaunchedEffect(Unit) { while (true) { delay(5_000); agents = AutoReply.sessions(context) } }
         var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
         Card {
-            val s = session
-            if (s != null) {
-                StatusChip(true, "يعمل: ${s.matchedName ?: s.contact} حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies}")
-                s.style?.let { Text("الأسلوب: «$it»", color = Calm.Muted, fontSize = 13.sp) }
-                Pill("إيقاف الآن", danger = true) { AutoReply.stop(context); session = null }
+            if (agents.isEmpty()) {
+                StatusChip(false, "لا يعمل أي وكيل الآن", neutral = true)
+                Text(
+                    "لكل شخص وكيل خاص يرد عليه بسياق محادثته (حتى ${AutoReply.MAX_AGENTS} أشخاص معاً). اكتب في المحادثة مثلاً:\nرد على سناء لمدة ساعة\nثم وجّهه: رد على سناء بأني بجيها بعد المغرب",
+                    color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+                )
             } else {
-                StatusChip(false, "متوقف", neutral = true)
-                Text("اكتب في المحادثة مثلاً: رد على أحمد لمدة ساعة\nثم: رد له بشكل طبيعي وكأنك أنا", color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp)
+                StatusChip(true, "${agents.size} ${if (agents.size == 1) "وكيل يعمل" else "وكلاء يعملون"} الآن")
+                agents.forEach { s ->
+                    Column(
+                        Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🤖 ${s.matchedName ?: s.contact}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Pill("إيقاف", danger = true) { AutoReply.stop(context, s.contact); agents = AutoReply.sessions(context) }
+                        }
+                        Text("حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies} ردود", color = Calm.Muted, fontSize = 12.sp)
+                        s.style?.let { Text("تعليماته: «$it»", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+                    }
+                }
+                if (agents.size > 1) Pill("إيقاف الكل", danger = true) { AutoReply.stop(context); agents = emptyList() }
             }
             Divider()
             Text("اسمك في الردود", color = Calm.Text, fontSize = 14.sp)
@@ -163,6 +185,88 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسمك في الردود" },
                 )
+            }
+            Text("لهجة الردود", color = Calm.Text, fontSize = 14.sp)
+            val dialects = listOf(AiModel.DIALECT_SUDANESE, AiModel.DIALECT_MSA, AiModel.DIALECT_MIRROR)
+            var dialect by remember { mutableStateOf(Prefs.replyDialect(context)) }
+            Segmented(listOf("سودانية", "فصحى بسيطة", "مثل الطرف الآخر"), dialects.indexOf(dialect).coerceAtLeast(0)) { i ->
+                dialect = dialects[i]; Prefs.setReplyDialect(context, dialect)
+            }
+            Text("علامة الرد الآلي", color = Calm.Text, fontSize = 14.sp)
+            val marks = listOf(com.genesis.app.autoreply.AutoReply.MARK_NONE, com.genesis.app.autoreply.AutoReply.MARK_ROBOT, com.genesis.app.autoreply.AutoReply.MARK_PREFIX)
+            var mark by remember { mutableStateOf(Prefs.replyMarker(context)) }
+            Segmented(listOf("بدون علامة", "🤖 بالنهاية", "(رد آلي)"), marks.indexOf(mark).coerceAtLeast(0)) { i ->
+                mark = marks[i]; Prefs.setReplyMarker(context, mark)
+            }
+        }
+
+        SectionLabel("طريقة عمل الوكيل")
+        var planMode by remember { mutableStateOf(Prefs.planMode(context)) }
+        var instructions by remember { mutableStateOf(Prefs.instructions(context)) }
+        var commands by remember { mutableStateOf(Prefs.commands(context)) }
+        var cmdName by remember { mutableStateOf("") }
+        var cmdText by remember { mutableStateOf("") }
+        Card {
+            Text("قبل تنفيذ الطلبات الحرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Segmented(listOf("نفّذ مباشرة", "اعرض الخطة أولاً"), if (planMode) 1 else 0) { i ->
+                planMode = i == 1; Prefs.setPlanMode(context, planMode)
+            }
+            Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            var workView by remember { mutableStateOf(Prefs.workView(context)) }
+            Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
+                workView = if (i == 1) "curtain" else "panel"; Prefs.setWorkView(context, workView)
+            }
+            Text(
+                if (workView == "curtain") "يُغطّى الهاتف أثناء التنفيذ حتى لا تلمس شيئاً بالخطأ."
+                else "ترى واتساب يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
+                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp,
+            )
+            Text(
+                if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
+                else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            )
+            Divider()
+            var web by remember { mutableStateOf(Prefs.webTools(context)) }
+            Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
+            Text("يبحث الوكيل ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Divider()
+            Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("يتبعها الوكيل في كل طلب وفي الرد التلقائي. مثلاً: أنا من السودان، أخاطب الناس بلطف، أبوي اسمه في الهاتف «الوالد».",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(14.dp)) {
+                if (instructions.isEmpty()) Text("اكتب تعليماتك هنا…", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(
+                    value = instructions, onValueChange = { instructions = it.take(1500); Prefs.setInstructions(context, instructions) },
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp, lineHeight = 21.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().height(110.dp).semantics { contentDescription = "تعليمات دائمة" },
+                )
+            }
+            Divider()
+            Text("أوامر مختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("احفظ طلباً طويلاً باسم قصير ثم اكتب /الاسم في المحادثة. استخدم {النص} لمكان ما تكتبه بعد الاسم.",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            commands.forEach { (name, template) ->
+                ListRow("/$name\n$template", "حذف") { Prefs.removeCommand(context, name); commands = Prefs.commands(context) }
+            }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (cmdName.isEmpty()) Text("الاسم، مثلاً: صباح", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(value = cmdName, onValueChange = { cmdName = it.trim().removePrefix("/").take(24) }, singleLine = true,
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسم الأمر" })
+            }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (cmdText.isEmpty()) Text("الطلب، مثلاً: ماذا فاتني؟ ثم لخّص أهم 3 أشياء", color = Calm.Muted, fontSize = 14.sp)
+                BasicTextField(value = cmdText, onValueChange = { cmdText = it.take(600) },
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "نص الأمر" })
+            }
+            val nameOk = com.genesis.extensions.Commands.validName(cmdName)
+            if (cmdName.isNotEmpty() && !nameOk) Text("الاسم كلمة واحدة بلا مسافات (وليس «خطة»).", color = Calm.Danger, fontSize = 12.sp)
+            if (nameOk && cmdText.isNotBlank()) Pill("حفظ الأمر /$cmdName", danger = false) {
+                Prefs.saveCommand(context, cmdName, cmdText); commands = Prefs.commands(context); cmdName = ""; cmdText = ""
             }
         }
 
@@ -179,7 +283,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Text("المهام المجدولة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             if (scheduled.isEmpty()) Text("لا توجد. اكتب مثلاً: بعد ساعة أرسل لأحمد: وصلت", color = Calm.Muted, fontSize = 13.sp)
             scheduled.forEach { t ->
-                ListRow("${Scheduler.describe(t.atMillis)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
+                ListRow("${Scheduler.describe(t)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
             }
         }
 
@@ -201,7 +305,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = Calm.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
+    SectionTitle(text)
 }
 
 @Composable
@@ -240,7 +344,7 @@ private fun PermissionRow(title: String, why: String, on: Boolean, action: Strin
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(why, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text(why, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
         }
         Spacer(Modifier.width(8.dp))
         if (on) Text("مفعّل", color = Calm.Accent, fontSize = 13.sp) else Pill(action, onClick = onAction)

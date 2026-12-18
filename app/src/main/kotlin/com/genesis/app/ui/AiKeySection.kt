@@ -34,17 +34,38 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.rememberCoroutineScope
 import com.genesis.app.agent.Agent
 import com.genesis.app.ai.AiException
+import android.content.Context
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.genesis.app.ai.GroqModel
 import com.genesis.app.security.SecretStore
 import com.genesis.automation.ui.AgentCommand
 import kotlinx.coroutines.launch
 
-/** The AI providers the user can bring a key for. Only one is active at a time. */
-internal enum class AiProvider(val label: String, val secret: String, val keyUrl: String, val note: String) {
-    GROQ("Groq", SecretStore.GROQ_KEY, "https://console.groq.com/keys", "سريع جداً، ويمكن البدء مجاناً"),
-    CLAUDE("Claude", SecretStore.CLAUDE_KEY, "https://console.anthropic.com/settings/keys", "أدق في الفهم، مدفوع");
+/**
+ * The AI providers the user can bring a key for (like OpenCode's many providers). Only one is
+ * active at a time. All but Claude speak the OpenAI-compatible chat API at [endpoint].
+ */
+internal enum class AiProvider(
+    val label: String, val secret: String, val keyUrl: String, val note: String,
+    val endpoint: String?, val defaultModel: String,
+) {
+    GROQ("Groq", SecretStore.GROQ_KEY, "https://console.groq.com/keys", "سريع جداً، ويمكن البدء مجاناً",
+        GroqModel.ENDPOINT, GroqModel.DEFAULT_MODEL),
+    CLAUDE("Claude", SecretStore.CLAUDE_KEY, "https://console.anthropic.com/settings/keys", "أدق في الفهم، مدفوع",
+        null, "claude-opus-5-5"),
+    OPENROUTER("OpenRouter", SecretStore.OPENROUTER_KEY, "https://openrouter.ai/settings/keys", "مئات النماذج بمفتاح واحد، منها نماذج مجانية",
+        "https://openrouter.ai/api/v1/chat/completions", "openrouter/auto"),
+    GEMINI("Gemini", SecretStore.GEMINI_KEY, "https://aistudio.google.com/apikey", "من Google، وفيه استخدام مجاني محدود",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash"),
+    DEEPSEEK("DeepSeek", SecretStore.DEEPSEEK_KEY, "https://platform.deepseek.com/api_keys", "قوي ورخيص جداً",
+        "https://api.deepseek.com/chat/completions", "deepseek-chat");
+
+    /** The model the person chose for this provider, or its default. */
+    fun model(c: Context): String = Prefs.aiModel(c, name) ?: defaultModel
 
     companion object {
-        /** The provider whose key is saved, Groq first (the agent uses the same order). */
+        /** The provider whose key is saved, in this order (the agent uses the same order). */
         fun active(store: SecretStore): AiProvider? = entries.firstOrNull { store.has(it.secret) }
     }
 }
@@ -59,7 +80,7 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
     var key by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AiProvider.entries.forEach { p ->
                 val on = p == chosen
                 Text(
@@ -75,7 +96,11 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             }
         }
         Text(chosen.note, color = Calm.Muted, fontSize = 13.sp)
-        active?.let { Text("المفعّل الآن: ${it.label} (المفتاح محفوظ ومشفّر)", color = Calm.Accent, fontSize = 13.sp) }
+        active?.let {
+            if (store.state(it.secret) == SecretStore.State.UNREADABLE)
+                Text("مفتاح ${it.label} محفوظ لكن تعذّر فك تشفيره. احذفه وأدخله مرة أخرى.", color = Calm.Danger, fontSize = 13.sp)
+            else Text("المفعّل الآن: ${it.label} (المفتاح محفوظ ومشفّر)", color = Calm.Accent, fontSize = 13.sp)
+        }
         Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(18.dp)).padding(16.dp)) {
             if (key.isEmpty()) Text("الصق مفتاح ${chosen.label} هنا", color = Calm.Muted, fontSize = 14.sp)
             BasicTextField(
@@ -93,6 +118,17 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
                 .clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse(chosen.keyUrl))) }
                 .padding(vertical = 6.dp),
         )
+        if (chosen != AiProvider.CLAUDE) {
+            var model by remember(chosen) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (model.isEmpty()) Text("النموذج: ${chosen.defaultModel} (اتركه كما هو أو اكتب غيره)", color = Calm.Muted, fontSize = 12.sp)
+                BasicTextField(
+                    value = model, onValueChange = { model = it.trim().take(80); Prefs.setAiModel(context, chosen.name, model) }, singleLine = true,
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 13.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسم النموذج" },
+                )
+            }
+        }
         if (key.isNotBlank()) Secondary("حفظ المفتاح") {
             AiProvider.entries.forEach { store.put(it.secret, if (it == chosen) key else null) }
             key = ""; active = chosen; onChanged()

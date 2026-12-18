@@ -1,12 +1,13 @@
 package com.genesis.automation.ui
 
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 /** A command to run later: [command] is the rest of the text, without the time. */
-data class ScheduledCommand(val at: ZonedDateTime, val command: String)
+data class ScheduledCommand(val at: ZonedDateTime, val command: String, val repeatDays: Int = 0)
 
 /**
  * Reads a time at the START of a command, offline:
@@ -22,7 +23,30 @@ object ScheduleParser {
 
     fun extract(raw: String, now: ZonedDateTime): ScheduledCommand? {
         val t = normalizeDigits(raw).replace(Regex("\\s+"), " ").trim()
-        return relative(t, now) ?: clock(t, now)
+        return recurring(t, now) ?: relative(t, now) ?: clock(t, now)
+    }
+
+    private val WEEKDAYS = mapOf(
+        "سبت" to DayOfWeek.SATURDAY, "أحد" to DayOfWeek.SUNDAY, "احد" to DayOfWeek.SUNDAY,
+        "اثنين" to DayOfWeek.MONDAY, "إثنين" to DayOfWeek.MONDAY, "ثلاثاء" to DayOfWeek.TUESDAY,
+        "أربعاء" to DayOfWeek.WEDNESDAY, "اربعاء" to DayOfWeek.WEDNESDAY, "خميس" to DayOfWeek.THURSDAY,
+        "جمعة" to DayOfWeek.FRIDAY, "جمعه" to DayOfWeek.FRIDAY,
+    )
+
+    /** "كل يوم الساعة 8 صباحاً …", "يومياً الساعة 9 …", "كل جمعة الساعة 10 …", "every day at 8am …". */
+    private fun recurring(t: String, now: ZonedDateTime): ScheduledCommand? {
+        Regex("^كل\\s+(?:يوم\\s+)?(?:ال)?(${WEEKDAYS.keys.joinToString("|")})$SEP(.+)$").find(t)?.let { m ->
+            val day = WEEKDAYS.getValue(m.groupValues[1])
+            val c = clock(m.groupValues[2], now) ?: return null
+            var at = c.at.with(java.time.temporal.TemporalAdjusters.nextOrSame(day))
+            if (!at.isAfter(now)) at = at.plusWeeks(1)
+            return ScheduledCommand(at, c.command, repeatDays = 7)
+        }
+        Regex("^(?:كل\\s+يوم|يومياً|يوميا|يوميًا|every\\s+day|daily)$SEP(.+)$", RegexOption.IGNORE_CASE).find(t)?.let { m ->
+            val c = clock(m.groupValues[1], now) ?: return null
+            return c.copy(repeatDays = 1)
+        }
+        return null
     }
 
     private fun relative(t: String, now: ZonedDateTime): ScheduledCommand? {

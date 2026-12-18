@@ -18,7 +18,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Serializable
-data class ScheduledTask(val id: Long, val atMillis: Long, val command: String)
+data class ScheduledTask(
+    val id: Long, val atMillis: Long, val command: String,
+    /** 0 = once, 1 = every day, 7 = every week (same local time). */
+    val repeatDays: Int = 0,
+)
 
 /**
  * Commands to run later ("بعد ساعة أرسل لأحمد: …"). Kept on the phone only, armed with
@@ -38,8 +42,8 @@ object Scheduler {
     }.getOrDefault(emptyList()).sortedBy { it.atMillis }
 
     @Synchronized
-    fun add(context: Context, atMillis: Long, command: String): ScheduledTask {
-        val task = ScheduledTask(System.currentTimeMillis(), atMillis, command)
+    fun add(context: Context, atMillis: Long, command: String, repeatDays: Int = 0): ScheduledTask {
+        val task = ScheduledTask(System.currentTimeMillis(), atMillis, command, repeatDays)
         save(context, all(context) + task)
         arm(context, task)
         return task
@@ -51,17 +55,52 @@ object Scheduler {
         alarms(context).cancel(pending(context, id))
     }
 
-    /** Removes and returns the task whose alarm fired (null if it was cancelled meanwhile). */
+    /**
+     * The task whose alarm fired, if it is still due. Nothing is removed yet: the agent may have to
+     * wait for the phone to be unlocked, and Android can close GENESIS meanwhile. A retry alarm ten
+     * minutes later brings it back, so a due task is never lost; [claim] removes it when it starts.
+     */
     @Synchronized
     fun take(context: Context, id: Long): ScheduledTask? {
-        val list = all(context)
-        val task = list.firstOrNull { it.id == id } ?: return null
-        save(context, list - task)
+        val task = all(context).firstOrNull { it.id == id } ?: return null
+        if (task.atMillis > System.currentTimeMillis() + 5_000) { arm(context, task); return null } // moved meanwhile
+        arm(context, task.copy(atMillis = System.currentTimeMillis() + RETRY_MS))
         return task
+    }
+
+    /**
+     * Marks a due task as started: a one-time task is removed, a repeating one moves to its next time.
+     * False when it already started (two alarms raced) or was cancelled: then it must not run.
+     */
+    @Synchronized
+    fun claim(context: Context, id: Long): Boolean {
+        val list = all(context)
+        val task = list.firstOrNull { it.id == id } ?: return false
+        val now = System.currentTimeMillis()
+        if (task.atMillis > now + 5_000) return false
+        if (task.repeatDays > 0) {
+            // Same local hour on the next day or week (daylight saving keeps the hour).
+            var next = Instant.ofEpochMilli(task.atMillis).atZone(ZoneId.systemDefault())
+            while (next.toInstant().toEpochMilli() <= now) next = next.plusDays(task.repeatDays.toLong())
+            val moved = task.copy(atMillis = next.toInstant().toEpochMilli())
+            save(context, list.map { if (it.id == id) moved else it })
+            arm(context, moved)
+        } else {
+            save(context, list - task)
+            alarms(context).cancel(pending(context, id))
+        }
+        return true
     }
 
     /** After a reboot or an update alarms are gone: arm them again (missed ones run now). */
     fun rearmAll(context: Context) = all(context).forEach { arm(context, it) }
+
+    /** "🔁 يومياً · غداً الساعة 8:00 صباحاً" for a repeating task, else just the time. */
+    fun describe(task: ScheduledTask): String = when (task.repeatDays) {
+        1 -> "🔁 يومياً · التالي ${describe(task.atMillis)}"
+        7 -> "🔁 أسبوعياً · التالي ${describe(task.atMillis)}"
+        else -> describe(task.atMillis)
+    }
 
     fun describe(atMillis: Long): String {
         val t = Instant.ofEpochMilli(atMillis).atZone(ZoneId.systemDefault())
@@ -100,6 +139,7 @@ object Scheduler {
     private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
 
     const val EXTRA_ID = "genesis.schedule.id"
+    private const val RETRY_MS = 10 * 60_000L
 }
 
 /** The alarm for one scheduled command (explicit intent, not exported). */

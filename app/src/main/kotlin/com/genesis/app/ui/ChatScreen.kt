@@ -1,5 +1,6 @@
 package com.genesis.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -52,7 +54,6 @@ import androidx.compose.ui.unit.sp
 import com.genesis.app.agent.Agent
 import com.genesis.app.agent.ChatItem
 import com.genesis.app.agent.Status
-import com.genesis.app.agent.StepState
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 import android.content.Intent
@@ -103,6 +104,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         if (agent.items.isEmpty()) {
             EmptyState(Modifier.weight(1f))
         } else {
+            val seen = remember { mutableSetOf<Any>() }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -110,7 +112,12 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 items(agent.items, key = { it.id }) { item ->
-                    if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) })
+                    // New messages rise in softly; ones already shown don't animate again when scrolled back.
+                    val appear = remember { androidx.compose.animation.core.Animatable(if (item.id in seen) 1f else 0f) }
+                    LaunchedEffect(item.id) { seen += item.id; appear.animateTo(1f, androidx.compose.animation.core.tween(320)) }
+                    Box(Modifier.animateItem().graphicsLayer { alpha = appear.value; translationY = (1f - appear.value) * 18.dp.toPx() }) {
+                        if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) }, onStop = { agent.stop() })
+                    }
                 }
             }
         }
@@ -158,23 +165,53 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             Text(err, color = Calm.Amber, fontSize = 12.sp, modifier = Modifier.padding(start = 26.dp, end = 26.dp, bottom = 6.dp))
         }
         val focused = voice.listening
+        val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { agent.attach(it) } }
+        agent.attachment?.let { file ->
+            Row(
+                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Calm.Surface2).border(1.dp, Calm.Accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph(if (file.isImage) AppIcons.IMAGE else AppIcons.CLIP, Calm.Accent, 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(file.name, color = Calm.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).clickable { agent.clearAttachment() }.semantics { contentDescription = "إزالة المرفق" },
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(AppIcons.CLOSE, Calm.Muted, 16.dp) }
+            }
+            if (input.isEmpty()) Text("اكتب لمن أرسله، مثلاً: أرسلها لأحمد: تفضل", color = Calm.Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp))
+        }
+        // One calm bar: attach on the side, the field in the middle, and one round button that is the
+        // microphone while the field is empty and turns into send as soon as there is text.
         Row(
-            Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp).fillMaxWidth()
-                .background(Calm.Surface2, RoundedCornerShape(28.dp))
-                .border(1.dp, if (focused) Calm.Accent.copy(alpha = 0.7f) else Calm.Border, RoundedCornerShape(28.dp))
-                .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth()
+                .background(Calm.Surface2, RoundedCornerShape(26.dp))
+                .border(1.dp, if (focused) Calm.Accent.copy(alpha = 0.7f) else Calm.Border, RoundedCornerShape(26.dp))
+                .padding(horizontal = 5.dp, vertical = 5.dp)
+                .animateContentSize(),
             verticalAlignment = Alignment.Bottom,
         ) {
-            Box(Modifier.weight(1f).heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+            if (!agent.busy) Box(
+                Modifier.size(42.dp).clip(CircleShape).clickable { pickFile.launch(arrayOf("*/*")) }
+                    .semantics { contentDescription = "إرفاق صورة أو ملف" },
+                contentAlignment = Alignment.Center,
+            ) { Glyph(AppIcons.CLIP, Calm.Muted, 21.dp) }
+            Box(Modifier.weight(1f).heightIn(min = 42.dp).padding(horizontal = 8.dp, vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
                 if (input.isEmpty()) Text(
-                    when { agent.busy -> "أعمل على طلبك…"; voice.listening -> "أستمع… تكلّم الآن"; else -> "اكتب أمرك أو اضغط الميكروفون" },
+                    when { agent.busy -> "أعمل على طلبك…"; voice.listening -> "أستمع… تكلّم الآن"; else -> "اكتب أو تكلّم…" },
                     color = if (voice.listening) Calm.Accent else Calm.Muted, fontSize = 15.sp,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 BasicTextField(
                     value = input,
                     onValueChange = { input = it },
                     enabled = !agent.busy,
-                    textStyle = TextStyle(color = Calm.Text, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = Calm.Font),
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = Calm.Font,
+                        textDirection = androidx.compose.ui.text.style.TextDirection.Content),
                     cursorBrush = SolidColor(Calm.Accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { voice.stop(); send(input) }),
@@ -182,44 +219,40 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اكتب أمرك" },
                 )
             }
-            if (!agent.busy) {
-                val ring by androidx.compose.animation.core.animateFloatAsState(if (voice.listening) 1f + voice.level * 0.35f else 1f, label = "mic")
-                Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                    if (voice.listening) Box(
-                        Modifier.size(46.dp).scale(ring).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.22f)),
-                    )
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(if (voice.listening) Calm.Accent else Color.Transparent)
-                            .clickable { micPressed() }
-                            .semantics { contentDescription = if (voice.listening) "إيقاف التسجيل" else "تسجيل صوتي" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (voice.listening) Box(Modifier.size(12.dp).background(Calm.OnAccent, RoundedCornerShape(3.dp)))
-                        else MicGlyph(Calm.Text)
+            val canSend = input.isNotBlank() && !agent.busy
+            when {
+                agent.busy -> Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(Calm.Danger.copy(alpha = 0.16f)).clickable { agent.stop() }
+                        .semantics { contentDescription = "إيقاف المهمة" },
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(AppIcons.STOP, Calm.Danger, 18.dp) }
+                canSend && !voice.listening -> Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(Calm.Accent)
+                        .clickable { voice.stop(); send(input) }.semantics { contentDescription = "إرسال" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // The arrow points the way Arabic is read.
+                    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                    Glyph(AppIcons.SEND, Calm.OnAccent, 20.dp, Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f })
+                }
+                else -> {
+                    val ring by androidx.compose.animation.core.animateFloatAsState(if (voice.listening) 1f + voice.level * 0.35f else 1f, label = "mic")
+                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                        if (voice.listening) Box(Modifier.size(42.dp).scale(ring).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.22f)))
+                        Box(
+                            Modifier.size(42.dp).clip(CircleShape)
+                                .background(if (voice.listening) Calm.Accent else Calm.Accent.copy(alpha = 0.14f))
+                                .clickable { micPressed() }
+                                .semantics { contentDescription = if (voice.listening) "إيقاف التسجيل" else "تسجيل صوتي" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (voice.listening) Box(Modifier.size(12.dp).background(Calm.OnAccent, RoundedCornerShape(3.dp)))
+                            else Glyph(AppIcons.MIC, Calm.Accent, 21.dp)
+                        }
                     }
                 }
             }
-            val canSend = input.isNotBlank() && !agent.busy
-            Box(
-                Modifier.size(46.dp).clip(CircleShape).background(if (canSend) Calm.Accent else Calm.Surface)
-                    .clickable(enabled = canSend) { voice.stop(); send(input) }.semantics { contentDescription = "إرسال" },
-                contentAlignment = Alignment.Center,
-            ) { SendGlyph(if (canSend) Calm.OnAccent else Calm.Muted) }
         }
-    }
-}
-
-@Composable
-private fun MicGlyph(color: androidx.compose.ui.graphics.Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
-        val w = size.width; val h = size.height
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(w * 0.34f, h * 0.06f),
-            size = androidx.compose.ui.geometry.Size(w * 0.32f, h * 0.52f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.16f), style = stroke)
-        drawArc(color, 0f, 180f, false, topLeft = androidx.compose.ui.geometry.Offset(w * 0.2f, h * 0.3f),
-            size = androidx.compose.ui.geometry.Size(w * 0.6f, h * 0.45f), style = stroke)
-        drawLine(color, androidx.compose.ui.geometry.Offset(w / 2, h * 0.75f), androidx.compose.ui.geometry.Offset(w / 2, h * 0.94f), strokeWidth = w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }
 
@@ -231,7 +264,7 @@ private fun EmptyState(modifier: Modifier) {
         Text("ماذا تريد أن أفعل؟", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "اكتب أو قل أمراً لواتساب، وسأنفذه وأخبرك بالنتيجة.",
+            "اكتب أو قل ما تريد: رسائل واتساب، ملخص ما فاتك، مهام GitHub والمزيد. وللخطة قبل التنفيذ ابدأ بـ /خطة",
             color = Calm.Muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
@@ -248,49 +281,27 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
-private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit) {
-    var showSteps by remember { mutableStateOf(false) }
+private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit, onStop: () -> Unit = {}) {
     val working = item.status == Status.WORKING || item.status == Status.THINKING
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Orb(32.dp, active = working)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(item.text, color = statusColor(item.status), fontSize = 15.sp, lineHeight = 25.sp)
-            if (item.status == Status.WORKING) {
-                Box(Modifier.width(200.dp).height(3.dp).background(Calm.Border, RoundedCornerShape(2.dp))) {
-                    Box(Modifier.fillMaxWidth(item.progress.coerceIn(0.05f, 1f)).height(3.dp).background(Calm.Accent, RoundedCornerShape(2.dp)))
-                }
-            }
-            if (item.steps.isNotEmpty()) {
-                Text(
-                    if (showSteps) "إخفاء الخطوات" else "عرض الخطوات",
-                    color = Calm.Accent, fontSize = 13.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showSteps = !showSteps }.padding(vertical = 8.dp),
-                )
-                if (showSteps) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item.steps.forEach { s ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                val c = when (s.state) {
-                                    StepState.DONE -> Calm.Accent
-                                    StepState.RUNNING -> Calm.Amber
-                                    StepState.FAILED -> Calm.Stop
-                                    StepState.PENDING -> Calm.Border
-                                }
-                                Box(Modifier.size(10.dp).background(c, CircleShape))
-                                Spacer(Modifier.width(10.dp))
-                                Text(s.label, color = if (s.state == StepState.PENDING) Calm.Muted else Calm.Text, fontSize = 13.sp)
-                            }
-                        }
-                    }
-                }
+            if (item.steps.isNotEmpty() || working) ThinkingPanel(item)
+            MarkdownText(item.text, color = statusColor(item.status))
+            if (working && item.approval == null) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                        .clickable(onClick = onStop).padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { contentDescription = "إيقاف المهمة" },
+                ) { Text("■ إيقاف", color = Calm.Danger, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
             }
             item.approval?.let { decide ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent).clickable { decide(true) }
                             .padding(horizontal = 20.dp, vertical = 11.dp),
-                    ) { Text("نعم، أرسل", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                    ) { Text(item.approveLabel, color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                     Box(
                         Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Surface2).clickable { decide(false) }
                             .padding(horizontal = 20.dp, vertical = 11.dp),
@@ -325,23 +336,6 @@ private fun statusColor(s: Status?) = when (s) {
     Status.FAILED -> Calm.Danger
     Status.NEEDS_YOU -> Calm.Amber
     else -> Calm.Text
-}
-
-@Composable
-private fun SendGlyph(color: androidx.compose.ui.graphics.Color) {
-    // An arrow pointing in the reading direction's "forward" (left in Arabic).
-    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
-        val w = size.width
-        val h = size.height
-        val dir = if (rtl) -1f else 1f
-        val cx = w / 2
-        val p = Path().apply {
-            moveTo(cx - dir * w * 0.35f, h / 2); lineTo(cx + dir * w * 0.35f, h / 2)
-            moveTo(cx + dir * w * 0.05f, h * 0.2f); lineTo(cx + dir * w * 0.35f, h / 2); lineTo(cx + dir * w * 0.05f, h * 0.8f)
-        }
-        drawPath(p, color, style = Stroke(width = w * 0.11f, cap = StrokeCap.Round))
-    }
 }
 
 @Composable

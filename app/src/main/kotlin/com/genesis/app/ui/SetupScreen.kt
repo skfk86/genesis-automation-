@@ -76,10 +76,28 @@ fun SetupScreen(onDone: () -> Unit) {
                     Title("اسمح لي باستخدام الشاشة")
                     Body("أحتاج «خدمة تسهيل الاستخدام» (Accessibility) لأقرأ شاشة واتساب وأضغط وأكتب بدلاً منك. أعمل فقط عندما تعطيني أمراً، ويمكنك إيقافي في أي لحظة.")
                     StatusLine(serviceOn, if (serviceOn) "مفعّلة" else "غير مفعّلة بعد")
-                    if (!serviceOn) Help(
-                        "كيف أفعّلها؟",
-                        "1. اضغط «فتح الإعدادات».\n2. اختر «التطبيقات المثبّتة» أو «التطبيقات التي تم تنزيلها» ثم GENESIS.\n3. فعّل المفتاح ووافق.\n\nإن ظهرت رسالة «إعداد مقيّد»: اضغط «معلومات التطبيق» هنا، ثم النقاط الثلاث (⋮) أعلى الشاشة، ثم «السماح بالإعدادات المقيّدة»، ثم عد وفعّل الخدمة. هذا إجراء أمان طبيعي من أندرويد للتطبيقات المثبّتة من خارج المتجر.",
-                    )
+                    if (!serviceOn) {
+                        Help(
+                            "كيف أفعّلها؟",
+                            "1. اضغط «فتح الإعدادات».\n2. اختر «التطبيقات المثبّتة» أو «التطبيقات التي تم تنزيلها» ثم GENESIS.\n3. فعّل المفتاح ووافق.",
+                        )
+                        // Android 13+ greys out accessibility for apps installed from a file. Show the fix up front.
+                        Column(
+                            Modifier.fillMaxWidth().background(Calm.Amber.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                                .border(1.dp, Calm.Amber.copy(alpha = 0.35f), RoundedCornerShape(18.dp)).padding(16.dp),
+                        ) {
+                            Text("ظهرت لك «إعداد مقيّد» أو «يتحكم في إعدادات محظورة»؟", color = Calm.Amber, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "هذا أمان طبيعي من أندرويد لأي تطبيق مثبّت من ملف، وليس خطأ في GENESIS. تحتاجه مرة واحدة فقط:\n" +
+                                    "1. اضغط «السماح بالإعدادات المقيّدة» بالأسفل (تفتح معلومات التطبيق).\n" +
+                                    "2. اضغط النقاط الثلاث (⋮) أعلى الشاشة، ثم «السماح بالإعدادات المقيّدة» وأكّد ببصمتك أو رمزك.\n" +
+                                    "3. ارجع هنا واضغط «فتح الإعدادات» وفعّل GENESIS.\n" +
+                                    "إن لم تظهر النقاط الثلاث: حاول تفعيل الخدمة مرة أولاً (تظهر الرسالة)، ثم ارجع لمعلومات التطبيق.\n" +
+                                    "التحديثات من داخل التطبيق لن تطلب هذا مرة أخرى.",
+                                color = Calm.Text, fontSize = 13.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
                 }
                 2 -> {
                     IconTile("B")
@@ -105,7 +123,7 @@ fun SetupScreen(onDone: () -> Unit) {
                     if (serviceOn) Primary("التالي") { step = 2 }
                     else {
                         Primary("فتح الإعدادات") { open(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                        Secondary("معلومات التطبيق") { openAppInfo(context) }
+                        Secondary("السماح بالإعدادات المقيّدة") { openAppInfo(context) }
                     }
                 }
                 2 -> {
@@ -139,8 +157,8 @@ fun SetupScreen(onDone: () -> Unit) {
     }
 }
 
-@Composable private fun Help(title: String, body: String) {
-    var open by remember { mutableStateOf(false) }
+@Composable private fun Help(title: String, body: String, startOpen: Boolean = false) {
+    var open by remember { mutableStateOf(startOpen) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, color = Calm.Accent, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(10.dp))
         if (open) Text(body, color = Calm.Text, fontSize = 13.sp, lineHeight = 22.sp,

@@ -13,8 +13,11 @@ sealed interface AgentCommand {
     @Serializable data class ReadChat(val contact: String) : AgentCommand
     @Serializable data object OpenWhatsApp : AgentCommand
     /** Answer [contact]'s WhatsApp messages for [minutes] (from the notification, never by navigating). */
-    @Serializable data class AutoReply(val contact: String, val minutes: Int) : AgentCommand
+    /** [note]: what the owner wants this agent to tell or how to talk, given when starting it. */
+    @Serializable data class AutoReply(val contact: String, val minutes: Int, val note: String? = null) : AgentCommand
     @Serializable data object StopAutoReply : AgentCommand
+    /** Stops one person's reply agent: "أوقف الرد التلقائي على سناء". */
+    @Serializable data class StopAutoReplyFor(val contact: String) : AgentCommand
     /** "رد لها بشكل طبيعي وكأنك أنا": how the running auto-reply should talk from now on. */
     @Serializable data class AutoReplyStyle(val instruction: String) : AgentCommand
     /** The same message to a few people (at most [MAX_MANY]), each sent and checked like one send. */
@@ -100,7 +103,7 @@ object CommandParser {
     private fun replyStyle(t: String): AgentCommand? {
         if (t.contains(':') || t.contains('：')) return null
         val starts = Regex("^(?:رد|ردي|ردّ|ردود|الردود|خلي|خلّي|اجعل|إجعل|تكلم|تكلّم|اتكلم|كلمه|كلمها|كلّمها|كلّمه|خاطب|جاوب|اكتب|reply|talk|speak)(?:\\s|$)", RegexOption.IGNORE_CASE)
-        val style = Regex("(?:بشكل|بأسلوب|باسلوب|أسلوب|اسلوب|بطريقة|طبيعي|بصفتي|كأنك|كانك|وكأنك|وكانك|بلهجتي|لهجة|بلهجة|رسمي|ودود|مختصر|بدون\\s+رسمية|naturally|as\\s+me|like\\s+me|style|tone)", RegexOption.IGNORE_CASE)
+        val style = Regex("(?:بشكل|بأسلوب|باسلوب|أسلوب|اسلوب|بطريقة|طبيعي|بصفتي|كأنك|كانك|وكأنك|وكانك|بلهجتي|لهجة|بلهجة|رسمي|ودود|مختصر|بدون\\s+رسمية|naturally|as\\s+me|like\\s+me|style|tone|بأني|بإني|باني|بأنو|بانو|بأنه|بانه|قول\\s+ليه|قول\\s+ليها|عرّفه|عرفه|عرّفها|عرفها)", RegexOption.IGNORE_CASE)
         if (!starts.containsMatchIn(t) || !style.containsMatchIn(t)) return null
         if (Regex("(?:لمدة|مدة)\\s").containsMatchIn(t)) return null // "رد على أحمد لمدة ساعة" starts a session
         return AgentCommand.AutoReplyStyle(t)
@@ -124,6 +127,13 @@ object CommandParser {
         if (Regex("^(?:أوقف|اوقف|إيقاف|ايقاف|وقف|وقّف|ألغ|الغ|إلغاء|الغاء)\\s+(?:ال)?رد(?:ود)?\\s*(?:ال)?(?:تلقائي|آلي|الي)?\\.?$").matches(n) ||
             Regex("^(?:stop|cancel|end)\\s+auto[- ]?reply(?:ing)?\\.?$", RegexOption.IGNORE_CASE).matches(n)
         ) return AgentCommand.StopAutoReply
+        Regex("^(?:أوقف|اوقف|إيقاف|ايقاف|وقف|وقّف|ألغ|الغ|إلغاء|الغاء)\\s+(?:ال)?رد(?:ود)?\\s*(?:(?:ال)?(?:تلقائي|آلي|الي)\\s+)?(?:على|علي|عن|ل|لـ)\\s*(.+?)\\.?$").find(n)?.let { m ->
+            val who = stripApp(m.groupValues[1]).trim()
+            if (who.isNotEmpty() && who.split(' ').size <= 4) return AgentCommand.StopAutoReplyFor(who)
+        }
+        Regex("^(?:stop|cancel|end)\\s+auto[- ]?reply(?:ing)?\\s+(?:to|for)\\s+(.+?)\\.?$", RegexOption.IGNORE_CASE).find(n)?.let { m ->
+            return AgentCommand.StopAutoReplyFor(m.groupValues[1].trim())
+        }
         val ar = Regex("^(?:رد|ردّ|رُد|تولّى|تولى)\\s+(?:(?:ال)?تلقائي(?:اً|ا)?\\s+)?(?:على|علي|عن)\\s+(.+?)(?:\\s+(?:لمدة|لمده|مدة)\\s*(.+))?$")
         val en = Regex("^(?:auto[- ]?reply|reply)\\s+(?:to\\s+)?(.+?)(?:\\s+for\\s+(.+))?$", RegexOption.IGNORE_CASE)
         val m = ar.find(n) ?: en.find(n) ?: return null
@@ -161,7 +171,7 @@ object CommandParser {
     }
 
     private fun readChat(t: String): AgentCommand? {
-        val ar = Regex("^(?:اقرأ|اقرا|إقرأ|افتح|إفتح|لخص|لخّص|ما\\s+(?:هي\\s+)?آخر|شوف|اعرض)\\s+(?:لي\\s+)?(?:آخر\\s+)?(?:محادثة|محادثه|رسائل|دردشة|دردشه|شات)\\s+(?:مع\\s+|من\\s+)?(.+)$")
+        val ar = Regex("^(?:اقرأ|اقرا|إقرأ|افتح|إفتح|لخص|لخّص|ما\\s+(?:هي\\s+)?آخر|شوف|شوفي|اعرض|خش|ادخل|أدخل)\\s+(?:لي\\s+)?(?:على\\s+)?(?:آخر\\s+|اخر\\s+)?(?:محادثة|محادثه|رسائل|رسايل|الرسائل|دردشة|دردشه|شات)\\s+(?:مع\\s+|من\\s+)?(.+)$")
         val en = Regex("^(?:read|open|summari[sz]e|show)\\s+(?:my\\s+|the\\s+)?(?:last\\s+)?(?:chat|messages|conversation)\\s+(?:with|from)\\s+(.+)$", RegexOption.IGNORE_CASE)
         val m = ar.find(t) ?: en.find(t) ?: return null
         val contact = stripApp(m.groupValues[1]).trim()

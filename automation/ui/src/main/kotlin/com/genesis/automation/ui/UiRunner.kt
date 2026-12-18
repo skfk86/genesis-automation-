@@ -83,7 +83,7 @@ class UiRunner(
     private suspend fun execute(i: Int, step: Step, t0: Long) {
         when (step) {
             is Step.Launch -> {
-                act(UiOp.LaunchApp(step.packageName, step.fresh, step.uri), null)
+                act(UiOp.LaunchApp(step.packageName, step.fresh, step.uri, step.share), null)
                 val ok = pollUntil(8_000) { Verification.InApp(step.packageName).check(it) }
                 if (!ok) fail("app ${step.packageName} did not come to the front")
                 ok(i, step, t0, "in ${step.packageName}")

@@ -57,6 +57,12 @@ class CommandParserTest {
         assertEquals(AgentCommand.AutoReply("Ahmed", 90), CommandParser.parse("auto reply to Ahmed for 90 minutes"))
         assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("أوقف الرد التلقائي"))
         assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("stop auto reply"))
+        assertEquals(AgentCommand.StopAutoReplyFor("سناء"), CommandParser.parse("أوقف الرد التلقائي على سناء"))
+        assertEquals(AgentCommand.StopAutoReplyFor("أحمد علي"), CommandParser.parse("وقف الرد لأحمد علي"))
+        assertEquals(AgentCommand.StopAutoReplyFor("Sana"), CommandParser.parse("stop auto reply to Sana"))
+        assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("أوقف الردود"))
+        assertEquals(AgentCommand.AutoReplyStyle("رد على سناء بأني جاي بعد المغرب"), CommandParser.parse("رد على سناء بأني جاي بعد المغرب"))
+        assertEquals(AgentCommand.AutoReply("سناء", 60), CommandParser.parse("رد على سناء لمدة ساعة"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("رد على أحمد لمدة شهر"))
         assertEquals(AgentCommand.SendMessage("أحمد", "تمام، أشوفك بكرة"), CommandParser.parse("رد على أحمد: تمام، أشوفك بكرة"))
     }
@@ -103,5 +109,11 @@ class CommandParserTest {
         assertEquals(null, Followups.resolve(again, null, null))
         val normal = CommandParser.parse("أرسل لأحمد: مرة أخرى سأتأخر")
         assertEquals(normal, Followups.resolve(normal, "سناء", "مرحبا"))
+    }
+
+    @Test
+    fun sudaneseRead() {
+        assertEquals(AgentCommand.ReadChat("ميتا"), CommandParser.parse("شوف لي اخر رسائل ميتا"))
+        assertEquals(AgentCommand.ReadChat("أحمد"), CommandParser.parse("خش لي محادثة أحمد"))
     }
 }

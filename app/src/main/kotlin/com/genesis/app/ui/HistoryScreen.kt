@@ -47,7 +47,12 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var entries by remember { mutableStateOf(ActivityLog.all(context)) }
+    // Read from disk off the main thread, so opening the page never stutters.
+    var loaded by remember { mutableStateOf<List<com.genesis.app.agent.ActivityEntry>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ActivityLog.all(context) }
+    }
+    val entries = loaded.orEmpty()
     var filter by remember { mutableStateOf(0) } // 0 all, 1 done, 2 not done
     var confirmClear by remember { mutableStateOf(false) }
     val shown = when (filter) {
@@ -65,25 +70,16 @@ fun HistoryScreen(onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(Calm.Surface2).clickable(onClick = onBack)
-                    .semantics { contentDescription = "رجوع" },
-                contentAlignment = Alignment.Center,
-            ) { Text("→", color = Calm.Text, fontSize = 18.sp) }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("سجل المهام", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                val ok = entries.count { it.status == "DONE" }
-                Text("${entries.size} مهمة · نجح $ok", color = Calm.Muted, fontSize = 13.sp)
-            }
+        val ok = entries.count { it.status == "DONE" }
+        ScreenHeader("سجل المهام", "${entries.size} مهمة · نجح $ok", onBack = onBack,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             if (entries.isNotEmpty()) {
                 Text(
                     if (confirmClear) "تأكيد المسح" else "مسح",
                     color = Calm.Danger, fontSize = 13.sp,
                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                         .clickable {
-                            if (confirmClear) { ActivityLog.clear(context); entries = emptyList(); confirmClear = false } else confirmClear = true
+                            if (confirmClear) { ActivityLog.clear(context); loaded = emptyList(); confirmClear = false } else confirmClear = true
                         }.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -101,7 +97,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (entries.isEmpty()) "لا توجد مهام بعد.\nكل ما أفعله سيظهر هنا." else "لا شيء هنا.",
+                    if (loaded == null) "أحمّل السجل…" else if (entries.isEmpty()) "لا توجد مهام بعد.\nكل ما أفعله سيظهر هنا." else "لا شيء هنا.",
                     color = Calm.Muted, fontSize = 15.sp, lineHeight = 24.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
@@ -152,9 +148,10 @@ private fun EntryCard(e: ActivityEntry, zone: ZoneId) {
             Text((if (e.scheduled) "⏰ " else "") + time, color = Calm.Muted, fontSize = 12.sp)
         }
         Text(e.request, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = if (open) 6 else 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            e.result, color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
-            maxLines = if (open) 30 else 2, overflow = TextOverflow.Ellipsis,
+        if (open) MarkdownText(e.result, color = Calm.Muted, fontSize = 13)
+        else Text(
+            com.genesis.extensions.Markdown.plain(e.result), color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
 }

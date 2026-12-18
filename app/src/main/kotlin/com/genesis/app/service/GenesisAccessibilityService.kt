@@ -80,12 +80,39 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Shows the curtain for the whole task. Touches on the curtain are absorbed (they cannot
      * disturb WhatsApp); the stop button and the volume-down key stop the task at once.
      */
-    suspend fun beginTask(title: String = "أعمل على هاتفك\nلحظات فقط", autoApprove: Boolean = false) = withContext(Dispatchers.Main) {
+    suspend fun beginTask(
+        title: String = "أعمل على هاتفك",
+        autoApprove: Boolean = false,
+        goal: String? = null,
+        steps: List<String> = emptyList(),
+    ) = withContext(Dispatchers.Main) {
         stopSignal.reset()
         this@GenesisAccessibilityService.autoApprove = autoApprove
         curtainCheck = "unchecked"
         taskActive = true
-        overlays.showCurtain(title) { stopSignal.stop("stop button") }
+        watchKeys(true)
+        if (com.genesis.app.ui.Prefs.workView(this@GenesisAccessibilityService) == "curtain") {
+            overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
+        } else {
+            overlays.showPanel(title, goal, steps, onStop = { stopSignal.stop("stop button") }, onOutsideTouch = {
+                // The person touched the app while we work: stop rather than fight over the screen.
+                // Our own taps also count as "outside", so ignore touches while a gesture of ours plays.
+                if (System.currentTimeMillis() > ownGestureUntil) stopSignal.stop("touched the screen")
+            })
+        }
+    }
+
+    /** Until when touches on the screen are our own gesture, not the person. */
+    @Volatile private var ownGestureUntil = 0L
+
+    /** The volume-down stop key is watched only while a task runs, not all day (battery and privacy). */
+    private fun watchKeys(on: Boolean) {
+        runCatching {
+            val info = serviceInfo ?: return
+            val flag = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            info.flags = if (on) info.flags or flag else info.flags and flag.inv()
+            serviceInfo = info
+        }
     }
 
     /** Called from any thread with the step that is starting. */
@@ -115,6 +142,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
 
     suspend fun endTask() = withContext(Dispatchers.Main) {
         taskActive = false
+        watchKeys(false)
         overlays.hideAll()
     }
 
@@ -145,12 +173,23 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return NodeMapper.snapshot(root, dm.widthPixels, dm.heightPixels, System.currentTimeMillis())
     }
 
-    override suspend fun perform(op: UiOp): OpResult = when (op) {
+    override suspend fun perform(op: UiOp): OpResult {
+        // Any action of ours can reach the screen as a touch (a click may be played as one), so the
+        // floating panel's "the person touched the app" stop ignores touches around our own actions.
+        markOwnInput()
+        return try { performOp(op) } finally { markOwnInput() }
+    }
+
+    private fun markOwnInput(ms: Long = 2_000) {
+        ownGestureUntil = maxOf(ownGestureUntil, System.currentTimeMillis() + ms)
+    }
+
+    private suspend fun performOp(op: UiOp): OpResult = when (op) {
         is UiOp.Tap -> tap(op.target)
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
-        is UiOp.LaunchApp -> launch(op.packageName, op.fresh, op.uri)
+        is UiOp.LaunchApp -> op.share?.let { share(op.packageName, it) } ?: launch(op.packageName, op.fresh, op.uri)
     }
 
     private suspend fun tap(target: UiElement): OpResult {
@@ -176,6 +215,19 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         val x = dm.widthPixels / 2f
         val (y1, y2) = if (dir == ScrollDirection.FORWARD) dm.heightPixels * 0.7f to dm.heightPixels * 0.3f else dm.heightPixels * 0.3f to dm.heightPixels * 0.7f
         return OpResult(gestureSwipe(x, y1, x, y2, 350), "swipe gesture")
+    }
+
+    /** Android's share to [pkg] with one file (and, for WhatsApp, the chat's number as "jid"). */
+    private fun share(pkg: String, s: com.genesis.automation.ui.ShareSpec): OpResult {
+        val uri = android.net.Uri.parse(s.uri)
+        val intent = Intent(Intent.ACTION_SEND).setPackage(pkg).setType(s.mime)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        s.jid?.let { intent.putExtra("jid", it) }
+        s.caption?.takeIf { it.isNotBlank() }?.let { intent.putExtra(Intent.EXTRA_TEXT, it) }
+        runCatching { grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        return runCatching { startActivity(intent); OpResult(true, "shared") }
+            .getOrElse { OpResult(false, it.message ?: "share failed") }
     }
 
     private fun launch(pkg: String, fresh: Boolean, uri: String? = null): OpResult {
@@ -230,6 +282,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     private suspend fun gesture(path: Path, durationMs: Long): Boolean {
         // The curtain absorbs touches; let our own gesture through to the app underneath.
         // The window manager applies the change asynchronously: give it a moment before the gesture.
+        ownGestureUntil = System.currentTimeMillis() + durationMs + PASS_THROUGH_SETTLE_MS + 1500
         val changed = withContext(Dispatchers.Main) { overlays.setCurtainPassThrough(true) }
         if (changed) delay(PASS_THROUGH_SETTLE_MS)
         val ok = withContext(Dispatchers.Main) {
@@ -244,6 +297,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         }
         delay(100)
         withContext(Dispatchers.Main) { overlays.setCurtainPassThrough(false) }
+        ownGestureUntil = System.currentTimeMillis() + 600
         return ok
     }
 
