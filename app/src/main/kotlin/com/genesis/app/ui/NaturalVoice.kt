@@ -39,6 +39,14 @@ class NaturalVoice(private val context: Context, private val apiKey: String, pri
         }
     }
 
+    /** Reads [text] into one WAV recording (all parts joined), for a voice message. */
+    suspend fun record(text: String): ByteArray = withContext(Dispatchers.IO) {
+        val parts = chunks(text)
+        if (parts.isEmpty()) throw VoiceException("لا يوجد نص لأسجّله.")
+        val wavs = parts.mapIndexed { i, p -> fetch(p, i).let { f -> f.readBytes().also { f.delete() } } }
+        runCatching { com.genesis.extensions.WavJoin.join(wavs) }.getOrElse { throw VoiceException("تعذّر تجهيز التسجيل الصوتي.") }
+    }
+
     private fun fetch(text: String, index: Int): File {
         val body = buildJsonObject {
             put("model", MODEL); put("voice", voice); put("input", text); put("response_format", "wav")

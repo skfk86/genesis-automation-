@@ -121,7 +121,8 @@ class Agent(private val appContext: Context) {
     data class Attachment(val uri: String, val mime: String, val name: String) {
         val isImage get() = mime.startsWith("image/")
         val isVideo get() = mime.startsWith("video/")
-        val label get() = if (isImage) "صورة «$name»" else if (isVideo) "فيديو «$name»" else "ملف «$name»"
+        val isAudio get() = mime.startsWith("audio/")
+        val label get() = if (isImage) "صورة «$name»" else if (isVideo) "فيديو «$name»" else if (isAudio && name.startsWith(VOICE_PREFIX)) "الرسالة الصوتية" else "ملف «$name»"
     }
     /** Files the person picked to send together (at most [MAX_FILES]). */
     var attachments by mutableStateOf<List<Attachment>>(emptyList())
@@ -400,7 +401,7 @@ class Agent(private val appContext: Context) {
         }
         if (fromLoop && AgentGuard.needsApprovalFromLoop(command) &&
             command !is AgentCommand.SendMessage && command !is AgentCommand.SendMany && command !is AgentCommand.ReplyEmail &&
-            command !is AgentCommand.SendMedia) {
+            command !is AgentCommand.SendMedia && command !is AgentCommand.SendVoice) {
             // Sends show their own card with the exact text; these get one here.
             reply.approveLabel = "نعم، نفّذ"
             if (!askInApp(reply, "الوكيل يطلب: ${describe(command)}\nهل أنفّذ؟")) {
@@ -425,6 +426,7 @@ class Agent(private val appContext: Context) {
             is AgentCommand.ReplyEmail -> return replyEmail(command, reply, autoOk)
             is AgentCommand.AutoReplyStyle -> return replyStyle(command, reply)
             is AgentCommand.SendMedia -> return sendMedia(command, text, reply, autoOk)
+            is AgentCommand.SendVoice -> return sendVoice(command, reply, autoOk)
             else -> Unit
         }
         if (command is AgentCommand.Chat) {
@@ -466,7 +468,7 @@ class Agent(private val appContext: Context) {
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
             is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.StopAutoReplyFor, is AgentCommand.Chat, AgentCommand.Unknown,
             AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle,
-            is AgentCommand.SendMedia -> Unit
+            is AgentCommand.SendMedia, is AgentCommand.SendVoice -> Unit
         }
     }
 
@@ -582,6 +584,38 @@ class Agent(private val appContext: Context) {
         }
         if (files.size < c.count) reply.steps += StepLine("وجدتُ ${files.size} فقط من ${c.count}").apply { state = StepState.DONE }
         deliver(c.contact, files, c.caption, reply, autoApprove)
+    }
+
+    /**
+     * "أرسل رسالة صوتية لعثمان: …": GENESIS's Arabic voice (Groq Orpheus) reads the words into one
+     * recording, which goes to the chat like any file: the owner sees the words and approves first.
+     * WhatsApp receives it as an audio file, not as a held-to-record voice note.
+     */
+    private suspend fun sendVoice(c: AgentCommand.SendVoice, reply: ChatItem, autoApprove: Boolean) {
+        val key = secrets.get(com.genesis.app.security.SecretStore.GROQ_KEY) ?: run {
+            reply.text = "الرسائل الصوتية تُسجَّل بصوت Groq العربي المجاني، فأحتاج مفتاح Groq أولاً: الإعدادات ← الذكاء الاصطناعي."
+            reply.status = Status.NEEDS_YOU
+            return
+        }
+        val voice = Prefs.voiceName(appContext)
+        val voiceLabel = com.genesis.app.ui.NaturalVoice.VOICES.firstOrNull { it.first == voice }?.second ?: voice
+        reply.text = "أسجّل الرسالة بصوت $voiceLabel…"
+        val wav = try {
+            com.genesis.app.ui.NaturalVoice(appContext, key, voice).record(c.text)
+        } catch (e: com.genesis.app.ui.NaturalVoice.VoiceException) {
+            reply.text = "لم أستطع تسجيل الرسالة الصوتية. ${e.userMessage}
+يمكنك إرسالها مكتوبة: أرسل لـ${c.contact}: ${c.text}"
+            reply.status = Status.FAILED
+            return
+        }
+        val seconds = com.genesis.extensions.WavJoin.seconds(wav).let { kotlin.math.max(1, kotlin.math.round(it).toInt()) }
+        val file = withContext(Dispatchers.IO) { MediaFiles.save(appContext, wav, "${VOICE_PREFIX}${System.currentTimeMillis()}.wav", "audio/wav") } ?: run {
+            reply.text = "تعذّر حفظ التسجيل الصوتي في الهاتف."
+            reply.status = Status.FAILED
+            return
+        }
+        reply.steps += StepLine("سجّلتُ ${com.genesis.extensions.ArabicCount.digits(seconds.toLong())} ث بصوت $voiceLabel: «${c.text}»").apply { state = StepState.DONE }
+        deliver(c.contact, listOf(file), null, reply, autoApprove)
     }
 
     /**
@@ -1075,6 +1109,7 @@ class Agent(private val appContext: Context) {
         is AgentCommand.SaveAlias -> "أحفظ اختصاراً: «${c.short}» يعني «${c.full}»"
         is AgentCommand.SuggestReplies -> "أقترح ردوداً على ${c.contact}"
         is AgentCommand.SendMedia -> "أرسل ${mediaLabel(c.kind, c.count)} إلى ${c.contact}"
+        is AgentCommand.SendVoice -> "أرسل رسالة صوتية إلى ${c.contact}: «${c.text}»"
         else -> "أفتح واتساب"
     }
 
@@ -1360,6 +1395,8 @@ class Agent(private val appContext: Context) {
     companion object {
         /** How long a reply agent runs when the owner gave no time. */
         const val DEFAULT_REPLY_MINUTES = 60
+        /** File-name start of voice messages GENESIS recorded, so they read as "الرسالة الصوتية". */
+        const val VOICE_PREFIX = "genesis-voice-"
         private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
         private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
         const val JOB_PHONE = "phone"
