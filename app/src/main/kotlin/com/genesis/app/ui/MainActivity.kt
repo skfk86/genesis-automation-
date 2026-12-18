@@ -78,8 +78,8 @@ internal object Prefs {
     fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
     fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
     fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
-    /** How a task shows while it drives another app: "panel" (floating card, default) or "curtain" (covers the screen). */
-    fun workView(c: Context) = p(c).getString("work_view", null) ?: "panel"
+    /** How a task shows while it drives another app: "curtain" (covers the screen, default: owner chose it 2026-12-18) or "panel" (floating card). */
+    fun workView(c: Context) = p(c).getString("work_view", null) ?: "curtain"
     fun setWorkView(c: Context, v: String) = p(c).edit().putString("work_view", v).apply()
     fun setPlanMode(c: Context, on: Boolean) = p(c).edit().putBoolean("plan_mode", on).apply()
     /** Standing instructions the agent follows every time (like OpenCode's AGENTS.md). */
