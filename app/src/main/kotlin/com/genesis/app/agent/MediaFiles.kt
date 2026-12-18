@@ -98,6 +98,14 @@ object MediaFiles {
         return Agent.Attachment(shared.toString(), mime ?: cr.getType(uri) ?: "application/octet-stream", out.name)
     }
 
+    /** Saves bytes GENESIS made itself (a voice message) into the outbox, ready to share. */
+    fun save(c: Context, bytes: ByteArray, name: String, mime: String): Agent.Attachment? {
+        val out = File(outbox(c, clear = true), name)
+        if (runCatching { out.writeBytes(bytes) }.isFailure || out.length() == 0L) return null
+        val shared = FileProvider.getUriForFile(c, "${c.packageName}.files", out)
+        return Agent.Attachment(shared.toString(), mime, out.name)
+    }
+
     /** One type for several files: the exact type, else the shared family (image/any), else any type. */
     fun commonMime(mimes: List<String>): String {
         val d = mimes.distinct()

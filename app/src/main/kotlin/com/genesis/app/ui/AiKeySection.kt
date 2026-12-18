@@ -130,8 +130,7 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             }
         }
         if (key.isNotBlank()) Secondary("حفظ المفتاح") {
-            val clean = SecretStore.cleanKey(key)
-            AiProvider.entries.forEach { store.put(it.secret, if (it == chosen) clean else null) }
+            AiProvider.entries.forEach { store.put(it.secret, if (it == chosen) key else null) }
             key = ""; active = chosen; onChanged()
         }
         if (active != null) {

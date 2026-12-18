@@ -35,6 +35,11 @@ sealed interface AgentCommand {
      * phone, shared to [contact]'s WhatsApp chat with an optional [caption].
      */
     @Serializable data class SendMedia(val contact: String, val kind: MediaKind, val count: Int = 1, val caption: String? = null) : AgentCommand
+    /**
+     * "أرسل رسالة صوتية لأحمد: سأتأخر ربع ساعة": GENESIS reads [text] aloud with its Arabic voice
+     * and shares the recording to [contact]'s WhatsApp chat, after the owner approves.
+     */
+    @Serializable data class SendVoice(val contact: String, val text: String) : AgentCommand
     /** Not a WhatsApp action (a greeting, a question): just answer with [reply]. */
     @Serializable data class Chat(val reply: String) : AgentCommand
     @Serializable data object Unknown : AgentCommand
@@ -77,6 +82,7 @@ object CommandParser {
         autoReply(text)?.let { return it }
         readChat(text)?.let { return it }
         sendMedia(text)?.let { return it }
+        sendVoice(text)?.let { return it }
         sendArabic(text)?.let { return it }
         sendEnglish(text)?.let { return it }
         return AgentCommand.Unknown
@@ -237,6 +243,26 @@ object CommandParser {
         if (who.isEmpty() || who.split(' ').size > 4) return null
         if (n !in 1..MAX_MEDIA) return AgentCommand.Unknown
         return AgentCommand.SendMedia(who, kind, n, cap)
+    }
+
+    private const val VOICE_AR = "(?:(?:رسالة|رساله|رسالتي)\\s+(?:صوتية|صوتيه|بصوتك|بالصوت)|فويس|ريكورد|تسجيل\\s+صوتي|بصمة\\s+صوتية|بصمه\\s+صوتيه)"
+
+    /** "أرسل رسالة صوتية لأحمد: نص" / "ابعث لأحمد فويس: نص" / "send a voice message to Ahmed: text". */
+    private fun sendVoice(t: String): AgentCommand? {
+        val verb = "^$SEND_AR(?:\\s+لي)?\\s+"
+        val forms = listOf(
+            Regex("$verb$VOICE_AR\\s+$TO_AR\\s*(.+?)\\s*[:：]\\s*(.+)$", RegexOption.DOT_MATCHES_ALL),
+            Regex("$verb$TO_AR\\s*(.+?)\\s+$VOICE_AR\\s*[:：]\\s*(.+)$", RegexOption.DOT_MATCHES_ALL),
+            Regex("^(?:send|record)\\s+(?:a\\s+)?voice\\s+(?:message|note)\\s+to\\s+(.+?)\\s*[:：]\\s*(.+)$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        )
+        for (re in forms) {
+            val m = re.find(t) ?: continue
+            val who = stripApp(m.groupValues[1]).trim()
+            val text = m.groupValues[2].trim()
+            if (who.isEmpty() || who.split(' ').size > 4 || text.isEmpty()) return null
+            return AgentCommand.SendVoice(who, text)
+        }
+        return null
     }
 
     private fun kindOf(w: String): MediaKind? = when {

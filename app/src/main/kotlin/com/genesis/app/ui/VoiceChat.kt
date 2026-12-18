@@ -187,11 +187,16 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
         t.setSpeechRate(Prefs.voiceRate(context))
     }
 
-    /** The natural voice (Groq Orpheus) when chosen and a Groq key is saved, until it fails once. */
-    private var naturalFailed = false
+    /**
+     * The natural voice (Groq Orpheus) when chosen and a Groq key is saved. After a failure the
+     * phone's voice speaks for a minute, then the natural voice is tried again: a rate limit or a
+     * dropped connection passes, and terms accepted meanwhile take effect without a restart.
+     */
+    private var naturalFailedAt = 0L
+    private var lastVoiceError = ""
     private fun natural(): NaturalVoice? {
-        if (naturalFailed || Prefs.voiceEngine(context) != "natural") return null
-        val key = com.genesis.app.security.SecretStore(context).apiKey(com.genesis.app.security.SecretStore.GROQ_KEY) ?: return null
+        if (System.currentTimeMillis() - naturalFailedAt < RETRY_NATURAL_MS || Prefs.voiceEngine(context) != "natural") return null
+        val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY) ?: return null
         return NaturalVoice(context, key, Prefs.voiceName(context))
     }
 
@@ -200,9 +205,11 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
         if (text.isBlank()) return
         natural()?.let { v ->
             phase = Phase.SPEAKING
-            try { v.speak(text); return } catch (e: NaturalVoice.VoiceException) {
-                naturalFailed = true
-                note = e.userMessage + " أستعمل صوت الهاتف الآن."
+            try { v.speak(text); naturalFailedAt = 0; return } catch (e: NaturalVoice.VoiceException) {
+                naturalFailedAt = System.currentTimeMillis()
+                // Say it once per kind of error, not on every reply.
+                if (e.userMessage != lastVoiceError) note = e.userMessage + " أستعمل صوت الهاتف الآن."
+                lastVoiceError = e.userMessage
                 if (!arabicVoice) return
             }
         }
@@ -226,6 +233,7 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
     }
 
     companion object {
+        private const val RETRY_NATURAL_MS = 60_000L
         private val STOP = Regex("^(?:خلاص|توقف|وقف|أوقف|اوقف|انتهى|انهي المحادثة|أنهِ المحادثة|باي|مع السلامة|سلام|stop|bye)[.!،\\s]*$", RegexOption.IGNORE_CASE)
         private val YES = Regex("(?:^|\\s)(?:نعم|أيوه|ايوه|أيوا|ايوا|اي|أي|آه|اه|تمام|موافق|اوكي|أوكي|طيب|نفّذ|نفذ|أرسل|ارسل|yes|ok)(?:\\s|$)", RegexOption.IGNORE_CASE)
         private val NO = Regex("(?:^|\\s)(?:لا|لأ|كلا|بلاش|no)(?:\\s|$|[.!،])|(?:^|\\s)(?:ما\\s|ماف|مافي|ألغ|الغ)", RegexOption.IGNORE_CASE)

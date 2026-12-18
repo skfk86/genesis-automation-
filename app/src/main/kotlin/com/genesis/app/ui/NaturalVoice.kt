@@ -24,7 +24,8 @@ import kotlin.coroutines.resume
  */
 class NaturalVoice(private val context: Context, private val apiKey: String, private val voice: String) {
 
-    class VoiceException(val userMessage: String) : Exception(userMessage)
+    /** [groqSays] is Groq's own reason, kept so Settings can show it when the plain one isn't enough. */
+    class VoiceException(val userMessage: String, val groqSays: String = "") : Exception(userMessage)
 
     suspend fun speak(text: String) = coroutineScope {
         val parts = chunks(text)
@@ -36,6 +37,14 @@ class NaturalVoice(private val context: Context, private val apiKey: String, pri
             play(file)
             file.delete()
         }
+    }
+
+    /** Reads [text] into one WAV recording (all parts joined), for a voice message. */
+    suspend fun record(text: String): ByteArray = withContext(Dispatchers.IO) {
+        val parts = chunks(text)
+        if (parts.isEmpty()) throw VoiceException("لا يوجد نص لأسجّله.")
+        val wavs = parts.mapIndexed { i, p -> fetch(p, i).let { f -> f.readBytes().also { f.delete() } } }
+        runCatching { com.genesis.extensions.WavJoin.join(wavs) }.getOrElse { throw VoiceException("تعذّر تجهيز التسجيل الصوتي.") }
     }
 
     private fun fetch(text: String, index: Int): File {
@@ -54,13 +63,17 @@ class NaturalVoice(private val context: Context, private val apiKey: String, pri
             val code = c.responseCode
             if (code !in 200..299) {
                 val err = runCatching { c.errorStream?.bufferedReader()?.readText().orEmpty() }.getOrDefault("")
-                throw VoiceException(explain(code, err))
+                val msg = runCatching {
+                    (Json.parseToJsonElement(err) as kotlinx.serialization.json.JsonObject)["error"]!!
+                        .let { it as kotlinx.serialization.json.JsonObject }["message"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+                }.getOrDefault(err).take(300)
+                throw VoiceException(why(code, msg), msg)
             }
             val f = File(context.cacheDir, "voice-${System.nanoTime()}-$index.wav")
             c.inputStream.use { input -> f.outputStream().use { input.copyTo(it) } }
             return f
         } catch (e: java.io.IOException) {
-            throw VoiceException("تعذّر الوصول إلى صوت Groq. تأكد من الإنترنت. (${e.javaClass.simpleName}: ${e.message.orEmpty().take(120)})")
+            throw VoiceException("تعذّر الوصول إلى صوت Groq. تأكد من الإنترنت.")
         } finally {
             c.disconnect()
         }
@@ -83,33 +96,24 @@ class NaturalVoice(private val context: Context, private val apiKey: String, pri
 
     companion object {
         const val ENDPOINT = "https://api.groq.com/openai/v1/audio/speech"
+        const val TERMS_PAGE = "https://console.groq.com/playground?model=canopylabs%2Forpheus-arabic-saudi"
+
+        /** Groq's error in plain Arabic, with what to do. */
+        fun why(code: Int, msg: String): String = when {
+            "terms" in msg.lowercase() ->
+                "صوت Groq العربي يحتاج موافقة على شروط نموذج canopylabs/orpheus-arabic-saudi. " +
+                    "الموافقة لازم تكون في نفس الحساب (المنظمة) اللي عملت منه مفتاح Groq المحفوظ في GENESIS، ومن مدير المنظمة. " +
+                    "افتح $TERMS_PAGE وأنت داخل بنفس الحساب ووافق، أو اعمل مفتاحاً جديداً من الحساب اللي وافقت فيه."
+            code == 401 -> "مفتاح Groq المحفوظ لا يصلح للصوت. احذفه من الإعدادات ← الذكاء الاصطناعي والصقه من جديد."
+            code == 429 -> "وصلتَ لحد الصوت المجاني في Groq الآن. سأحاول مرة أخرى بعد دقيقة."
+            code == 404 -> "نموذج الصوت العربي غير متاح لحسابك في Groq الآن."
+            code == 403 -> "رفض Groq طلب الصوت (403). غالباً الحساب مقيّد أو الخدمة غير متاحة من شبكتك."
+            else -> "تعذّر الصوت الطبيعي (رمز $code)."
+        }
         const val MODEL = "canopylabs/orpheus-arabic-saudi"
         const val MAX = 190
         /** (id, Arabic name shown) */
         val VOICES = listOf("abdullah" to "عبدالله", "fahad" to "فهد", "sultan" to "سلطان", "noura" to "نورة", "lulwa" to "لولوة", "aisha" to "عائشة")
-
-        /**
-         * Groq's own error, in Arabic, always followed by Groq's exact words (so a wrong guess here can
-         * never hide the real reason, as happened with "accept the terms").
-         */
-        fun explain(code: Int, body: String): String {
-            val error = runCatching { (Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)["error"] as? kotlinx.serialization.json.JsonObject }.getOrNull()
-            fun field(k: String) = (error?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-            val message = field("message").ifEmpty { body }.replace(Regex("\\s+"), " ").trim().take(240)
-            val kind = (field("code") + " " + field("type")).lowercase()
-            val lower = message.lowercase()
-            val arabic = when {
-                "terms" in kind || "terms" in lower && ("accept" in lower || "agree" in lower) ->
-                    "Groq يطلب الموافقة على شروط نموذج الصوت $MODEL. الموافقة تكون لنفس المؤسسة (Organization) التي أنشأت هذا المفتاح: افتح console.groq.com/playground وأنت داخل نفس الحساب، اختر $MODEL، ووافق، ثم جرّب بعد دقيقة."
-                code == 401 || "invalid_api_key" in kind || "malformed" in lower -> "مفتاح Groq غير مقبول للصوت. احذفه والصقه من جديد من الإعدادات ← الذكاء الاصطناعي."
-                code == 404 || "model_not_found" in kind || "does not exist" in lower -> "نموذج الصوت $MODEL غير متاح لهذا المفتاح."
-                code == 429 -> "وصلتَ لحد الصوت في Groq الآن (الحد اليومي أو الدقيقة). جرّب لاحقاً."
-                code == 402 || "billing" in lower || "payment" in lower || "credit" in lower -> "Groq يطلب تفعيل الدفع لهذا النموذج على حسابك."
-                code == 400 -> "Groq رفض طلب الصوت."
-                else -> "تعذّر الصوت الطبيعي."
-            }
-            return "$arabic\n(رسالة Groq، رمز $code: ${message.ifEmpty { "بدون تفاصيل" }})"
-        }
 
         /** Cuts text into parts of at most [MAX] characters, at sentence ends, else commas, else spaces. */
         fun chunks(text: String): List<String> {

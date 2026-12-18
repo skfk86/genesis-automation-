@@ -117,6 +117,16 @@ class CommandParserTest {
         assertEquals(AgentCommand.ReadChat("أحمد"), CommandParser.parse("خش لي محادثة أحمد"))
     }
 
+    @Test fun voiceMessages() {
+        val v = { c: String, t: String -> AgentCommand.SendVoice(c, t) }
+        assertEquals(v("عثمان اخوي", "سأتأخر ربع ساعة"), CommandParser.parse("أرسل رسالة صوتية لعثمان اخوي: سأتأخر ربع ساعة"))
+        assertEquals(v("أحمد", "وصلت البيت"), CommandParser.parse("ابعث لأحمد فويس: وصلت البيت"))
+        assertEquals(v("سناء", "كل سنة وانتي طيبة"), CommandParser.parse("ارسل فويس الى سناء في واتساب: كل سنة وانتي طيبة"))
+        assertEquals(v("Ahmed", "on my way"), CommandParser.parse("send a voice message to Ahmed: on my way"))
+        // A written message stays written.
+        assertTrue(CommandParser.parse("أرسل لأحمد: رسالة صوتية بعدين") is AgentCommand.SendMessage)
+    }
+
     private fun media(c: String, k: MediaKind, n: Int = 1, cap: String? = null) = AgentCommand.SendMedia(c, k, n, cap)
 
     @Test

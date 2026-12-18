@@ -256,6 +256,11 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
             - If an action did nothing, try another way (scroll to find an item, go back, use the app's search). Do not
               repeat the same failing action.
             - For long tasks call update_plan once with a short checklist, together with your action.
+            - A message counts as sent only when you have typed it in that chat's own message box, pressed the send
+              button, and then SEE your text as the newest message on the chat screen. Opening a chat and going back is
+              not sending. For several chats, do them one at a time: open, type, send, check, back, next.
+            - Your finish summary must match what you actually saw: say how many were really sent and name any you
+              skipped or could not finish, with success false if any part of the goal was not done.
             - When the goal is reached, or cannot be reached, call finish with success true/false and a short Arabic summary
               for the owner (what you did, and any answer they asked for, e.g. the weather or a price read from the screen).
         """.trimIndent()

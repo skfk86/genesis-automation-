@@ -44,7 +44,7 @@ object ExtensionStore {
 
     fun put(c: Context, config: ConnectorConfig, key: String?) {
         save(c, connectors(c).filter { it.id != config.id } + config)
-        if (key != null) SecretStore(c).put(keyName(config.id), SecretStore.cleanKey(key))
+        if (key != null) SecretStore(c).put(keyName(config.id), key)
         ConnectorHub.forget(config.id)
     }
 
@@ -60,7 +60,7 @@ object ExtensionStore {
         ConnectorHub.forget(id)
     }
 
-    fun key(c: Context, id: String): String? = SecretStore(c).apiKey(keyName(id))
+    fun key(c: Context, id: String): String? = SecretStore(c).get(keyName(id))
 
     private fun oauthName(id: String) = "mcp_oauth_$id"
     fun tokens(c: Context, id: String): OAuthTokens? =

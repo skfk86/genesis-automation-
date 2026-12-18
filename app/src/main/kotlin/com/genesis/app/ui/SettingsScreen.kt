@@ -228,7 +228,8 @@ private fun JobModelsCard(provider: AiProvider) {
             var value by remember(provider) { mutableStateOf(Prefs.jobModel(context, job, provider.name).orEmpty()) }
             Text(title, color = Calm.Muted, fontSize = 13.sp)
             InputBox(value, "مثلاً: ${hints.firstOrNull() ?: provider.model(context)}", title) { value = it.take(80); Prefs.setJobModel(context, job, provider.name, value) }
-            if (hints.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // One line that scrolls sideways: long model names used to wrap a letter per line.
+            if (hints.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 hints.forEach { h -> Pill(h) { value = h; Prefs.setJobModel(context, job, provider.name, h) } }
                 if (value.isNotEmpty()) Pill("الرئيسي", danger = true) { value = ""; Prefs.setJobModel(context, job, provider.name, "") }
             }
@@ -293,7 +294,7 @@ private fun RoutinesPage() {
                     Text("🔁 ${r.name}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     Pill("حذف", danger = true) { com.genesis.app.agent.RoutineStore.delete(context, r.name); routines = com.genesis.app.agent.RoutineStore.all(context) }
                 }
-                Text("${r.steps.size} خطوات · نُفّذ ${r.runs} مرة", color = Calm.Muted, fontSize = 12.sp)
+                Text("${com.genesis.extensions.ArabicCount.of(r.steps.size, com.genesis.extensions.ArabicCount.STEP)} · نُفّذ ${com.genesis.extensions.ArabicCount.of(r.runs.toLong(), com.genesis.extensions.ArabicCount.TIME)}", color = Calm.Muted, fontSize = 12.sp)
             }
         }
     }
@@ -468,13 +469,22 @@ private fun VoiceCard() {
                 rate = rates[i]; Prefs.setVoiceRate(context, rate)
             }
         }
-        if (engine == "natural") Pill(testing ?: "▶ جرّب الصوت") {
-            val key = com.genesis.app.security.SecretStore(context).apiKey(com.genesis.app.security.SecretStore.GROQ_KEY)
-            if (key == null) { testing = "أضف مفتاح Groq أولاً"; return@Pill }
-            testing = "أتكلم…"
-            scope.launch {
-                testing = try { NaturalVoice(context, key, name).speak("أهلاً، أنا جينيسيس. قل لي ماذا تريد، وأنا أنفّذه لك."); null }
-                    catch (e: NaturalVoice.VoiceException) { e.userMessage }
+        if (engine == "natural") {
+            Pill(if (testing == "أتكلم…") "أتكلم…" else "▶ جرّب الصوت") {
+                if (testing == "أتكلم…") return@Pill
+                val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY)
+                if (key == null) { testing = "أضف مفتاح Groq أولاً من الإعدادات ← الذكاء الاصطناعي."; return@Pill }
+                testing = "أتكلم…"
+                scope.launch {
+                    testing = try { NaturalVoice(context, key, name).speak("أهلاً، أنا جينيسيس. قل لي ماذا تريد، وأنا أنفّذه لك."); "✓ الصوت شغّال." }
+                        catch (e: NaturalVoice.VoiceException) {
+                            // Groq's own words too, small, so a stubborn case can be checked.
+                            e.userMessage + e.groqSays.takeIf { it.isNotBlank() }?.let { "\n\nرد Groq: $it" }.orEmpty()
+                        }
+                }
+            }
+            testing?.takeIf { it != "أتكلم…" }?.let {
+                Text(it, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
             }
         }
     }
@@ -659,7 +669,7 @@ private fun Pill(label: String, danger: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
-    ) { Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
 }
 
 @Composable

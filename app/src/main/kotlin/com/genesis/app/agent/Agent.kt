@@ -121,7 +121,8 @@ class Agent(private val appContext: Context) {
     data class Attachment(val uri: String, val mime: String, val name: String) {
         val isImage get() = mime.startsWith("image/")
         val isVideo get() = mime.startsWith("video/")
-        val label get() = if (isImage) "صورة «$name»" else if (isVideo) "فيديو «$name»" else "ملف «$name»"
+        val isAudio get() = mime.startsWith("audio/")
+        val label get() = if (isImage) "صورة «$name»" else if (isVideo) "فيديو «$name»" else if (isAudio && name.startsWith(VOICE_PREFIX)) "الرسالة الصوتية" else "ملف «$name»"
     }
     /** Files the person picked to send together (at most [MAX_FILES]). */
     var attachments by mutableStateOf<List<Attachment>>(emptyList())
@@ -196,7 +197,7 @@ class Agent(private val appContext: Context) {
 
     private fun model(job: String? = null): AiModel? =
         AiProvider.entries.firstNotNullOfOrNull { p ->
-            secrets.apiKey(p.secret)?.let { key ->
+            secrets.get(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
                 if (p == AiProvider.CLAUDE) ClaudeModel(key, name) else GroqModel(key, name, p.endpoint!!, p.label)
             }
@@ -301,7 +302,7 @@ class Agent(private val appContext: Context) {
                 last == null -> "لا توجد مهمة على الهاتف أحفظها الآن. اطلب مهمة أولاً (مثل: فعّل الوضع الليلي)، وبعد نجاحها احفظها."
                 !RoutineStore.save(appContext, com.genesis.extensions.Routine(name, last.first, last.second, System.currentTimeMillis())) ->
                     "عندك ${RoutineStore.MAX} روتيناً، وهذا الحد. احذف بعضها من الإعدادات ← الروتينات والمحفّزات."
-                else -> "حفظتُ الروتين «$name» (${last.second.size} خطوات). سأنفّذه بعد الآن مباشرة بلا ذكاء اصطناعي، فيكون أسرع ومجانياً.\nاكتب: شغّل روتين $name\nأو اطلبه في وقت محدد: كل يوم الساعة 10 مساءً شغّل روتين $name"
+                else -> "حفظتُ الروتين «$name» (${com.genesis.extensions.ArabicCount.of(last.second.size, com.genesis.extensions.ArabicCount.STEP)}). سأنفّذه بعد الآن مباشرة بلا ذكاء اصطناعي، فيكون أسرع ومجانياً.\nاكتب: شغّل روتين $name\nأو اطلبه في وقت محدد: كل يوم الساعة 10 مساءً شغّل روتين $name"
             })
             if (last != null) lastTrace = null
             ChatHistory.save(appContext, items)
@@ -429,7 +430,7 @@ class Agent(private val appContext: Context) {
         }
         if (fromLoop && AgentGuard.needsApprovalFromLoop(command) &&
             command !is AgentCommand.SendMessage && command !is AgentCommand.SendMany && command !is AgentCommand.ReplyEmail &&
-            command !is AgentCommand.SendMedia) {
+            command !is AgentCommand.SendMedia && command !is AgentCommand.SendVoice) {
             // Sends show their own card with the exact text; these get one here.
             reply.approveLabel = "نعم، نفّذ"
             if (!askInApp(reply, "الوكيل يطلب: ${describe(command)}\nهل أنفّذ؟")) {
@@ -452,16 +453,9 @@ class Agent(private val appContext: Context) {
             AgentCommand.Missed -> return missed(reply)
             is AgentCommand.SuggestReplies -> return suggest(command, reply)
             is AgentCommand.ReplyEmail -> return replyEmail(command, reply, autoOk)
-            is AgentCommand.AutoReplyStyle -> {
-                // "تكلم كأنك أنا" before any reply agent runs: keep the wish for the agent that starts next,
-                // and let the AI read the chat so far (it knows who the owner meant) instead of a dead end.
-                if (AutoReply.sessions(appContext).isEmpty()) {
-                    pendingStyle = command.instruction to System.currentTimeMillis()
-                    if (tools) toolModel()?.let { return runWithTools(text, reply, it) }
-                }
-                return replyStyle(command, reply)
-            }
+            is AgentCommand.AutoReplyStyle -> return replyStyle(command, reply)
             is AgentCommand.SendMedia -> return sendMedia(command, text, reply, autoOk)
+            is AgentCommand.SendVoice -> return sendVoice(command, reply, autoOk)
             else -> Unit
         }
         if (command is AgentCommand.Chat) {
@@ -503,7 +497,7 @@ class Agent(private val appContext: Context) {
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
             is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.StopAutoReplyFor, is AgentCommand.Chat, AgentCommand.Unknown,
             AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle,
-            is AgentCommand.SendMedia -> Unit
+            is AgentCommand.SendMedia, is AgentCommand.SendVoice -> Unit
         }
     }
 
@@ -619,6 +613,37 @@ class Agent(private val appContext: Context) {
         }
         if (files.size < c.count) reply.steps += StepLine("وجدتُ ${files.size} فقط من ${c.count}").apply { state = StepState.DONE }
         deliver(c.contact, files, c.caption, reply, autoApprove)
+    }
+
+    /**
+     * "أرسل رسالة صوتية لعثمان: …": GENESIS's Arabic voice (Groq Orpheus) reads the words into one
+     * recording, which goes to the chat like any file: the owner sees the words and approves first.
+     * WhatsApp receives it as an audio file, not as a held-to-record voice note.
+     */
+    private suspend fun sendVoice(c: AgentCommand.SendVoice, reply: ChatItem, autoApprove: Boolean) {
+        val key = secrets.get(com.genesis.app.security.SecretStore.GROQ_KEY) ?: run {
+            reply.text = "الرسائل الصوتية تُسجَّل بصوت Groq العربي المجاني، فأحتاج مفتاح Groq أولاً: الإعدادات ← الذكاء الاصطناعي."
+            reply.status = Status.NEEDS_YOU
+            return
+        }
+        val voice = Prefs.voiceName(appContext)
+        val voiceLabel = com.genesis.app.ui.NaturalVoice.VOICES.firstOrNull { it.first == voice }?.second ?: voice
+        reply.text = "أسجّل الرسالة بصوت $voiceLabel…"
+        val wav = try {
+            com.genesis.app.ui.NaturalVoice(appContext, key, voice).record(c.text)
+        } catch (e: com.genesis.app.ui.NaturalVoice.VoiceException) {
+            reply.text = "لم أستطع تسجيل الرسالة الصوتية. ${e.userMessage}\nيمكنك إرسالها مكتوبة: أرسل لـ${c.contact}: ${c.text}"
+            reply.status = Status.FAILED
+            return
+        }
+        val seconds = com.genesis.extensions.WavJoin.seconds(wav).let { kotlin.math.max(1, kotlin.math.round(it).toInt()) }
+        val file = withContext(Dispatchers.IO) { MediaFiles.save(appContext, wav, "${VOICE_PREFIX}${System.currentTimeMillis()}.wav", "audio/wav") } ?: run {
+            reply.text = "تعذّر حفظ التسجيل الصوتي في الهاتف."
+            reply.status = Status.FAILED
+            return
+        }
+        reply.steps += StepLine("سجّلتُ ${com.genesis.extensions.ArabicCount.digits(seconds.toLong())} ث بصوت $voiceLabel: «${c.text}»").apply { state = StepState.DONE }
+        deliver(c.contact, listOf(file), null, reply, autoApprove)
     }
 
     /**
@@ -796,6 +821,13 @@ class Agent(private val appContext: Context) {
     /** The last person and message, so "أرسل لها مرة أخرى" works next time. */
     private fun remember(c: AgentCommand) {
         when (c) {
+            is AgentCommand.SendMessage -> c.contact
+            is AgentCommand.ReadChat -> c.contact
+            is AgentCommand.AutoReply -> c.contact
+            is AgentCommand.SuggestReplies -> c.contact
+            else -> null
+        }?.let { Prefs.notePick(appContext, it) }
+        when (c) {
             is AgentCommand.SendMessage -> Prefs.setLast(appContext, c.contact, c.message)
             is AgentCommand.ReadChat -> Prefs.setLast(appContext, c.contact, null)
             is AgentCommand.AutoReply -> Prefs.setLast(appContext, c.contact, null)
@@ -804,17 +836,15 @@ class Agent(private val appContext: Context) {
         }
     }
 
-    /** A reply style the owner gave before any reply agent ran: used by the next one started (10 min). */
-    private var pendingStyle: Pair<String, Long>? = null
-
     private fun replyStyle(c: AgentCommand.AutoReplyStyle, reply: ChatItem) {
         val s = AutoReply.setStyle(appContext, c.instruction)
         if (s == null) {
-            val last = Prefs.lastContact(appContext)
-            pendingStyle = c.instruction to System.currentTimeMillis()
-            reply.text = if (last != null) "سأرد بهذا الأسلوب. على من أرد؟ اضغط الاسم لأبدأ الرد التلقائي لمدة ساعة، أو اكتب: رد على الاسم لمدة ساعة."
-                else "سأرد بهذا الأسلوب. على من أرد؟ اكتب مثلاً: رد على أحمد لمدة ساعة"
-            last?.let { reply.choices += "رد على $it لمدة ساعة" to "رد على $it لمدة ساعة" }
+            // "كلّمه كأنك شخص طبيعي" right after talking about someone: start answering that person
+            // with this style, instead of asking the owner to start an agent first.
+            Prefs.lastContact(appContext)?.let { last ->
+                return autoReply(AgentCommand.AutoReply(last, DEFAULT_REPLY_MINUTES, c.instruction), reply)
+            }
+            reply.text = "لا يوجد رد تلقائي يعمل الآن. ابدأه أولاً، مثلاً: رد على ${Prefs.lastContact(appContext) ?: "أحمد"} لمدة ساعة\nثم أخبرني كيف تريد الرد."
             reply.status = Status.NEEDS_YOU
             return
         }
@@ -826,8 +856,7 @@ class Agent(private val appContext: Context) {
     /** Applies the user's short names (اختصار: أبوي = الوالد) to every contact in [c]. */
     private fun withAliases(c: AgentCommand): AgentCommand {
         val aliases = Prefs.aliases(appContext)
-        if (aliases.isEmpty()) return c
-        fun r(name: String) = aliases[name.trim()] ?: name
+        fun r(name: String) = aliases[name.trim()] ?: Prefs.pickedContact(appContext, name) ?: name
         return when (c) {
             is AgentCommand.SendMessage -> c.copy(contact = r(c.contact))
             is AgentCommand.ReadChat -> c.copy(contact = r(c.contact))
@@ -1015,6 +1044,7 @@ class Agent(private val appContext: Context) {
         if (r.result != RunResult.FAILED || r.steps.lastOrNull()?.label != WhatsAppRecipes.STEP_PICK) return
         val names = WhatsAppRecipes.candidateNames(pickScreen ?: return, contact)
         if (names.isEmpty()) return
+        Prefs.setPendingPick(appContext, contact, names)
         reply.text = if (names.size == 1) "هل تقصد «${names[0]}»؟ اضغط الاسم لأكمل." else "وجدت أكثر من اسم فيه «$contact». اختر الشخص الصحيح:"
         names.forEach { reply.choices += it to commandFor(it) }
     }
@@ -1058,9 +1088,7 @@ class Agent(private val appContext: Context) {
             return
         }
         val others = AutoReply.sessions(appContext).filter { it.contact != s.contact }
-        val waitingStyle = pendingStyle?.takeIf { System.currentTimeMillis() - it.second < 10 * 60_000L }?.first
-        pendingStyle = null
-        (c.note ?: waitingStyle)?.let { AutoReply.setStyle(appContext, "$target: $it") }
+        c.note?.let { AutoReply.setStyle(appContext, "$target: $it") }
         val ai = if (model() != null) "أكتب الردود بالذكاء الاصطناعي، قصيرة وبلا وعود" else "بدون مفتاح ذكاء اصطناعي سأرسل رداً واحداً ثابتاً: «${s.owner} مشغول الآن وسيرد عليك قريباً»"
         reply.text = "🤖 بدأ وكيل خاص بـ $target يرد عليه حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
             "• $ai${when (Prefs.replyMarker(appContext)) { AutoReply.MARK_PREFIX -> "، وتبدأ كل رسالة بـ «(رد آلي)»"; AutoReply.MARK_ROBOT -> "، وتنتهي كل رسالة بـ 🤖"; else -> "، بلا أي علامة" }}.\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\n• لتوجيهه: «رد على $target بأن …» أو اكتب تعليمتك واذكر اسمه.\nلإيقافه: أوقف الرد التلقائي على $target" +
@@ -1109,6 +1137,7 @@ class Agent(private val appContext: Context) {
         is AgentCommand.SaveAlias -> "أحفظ اختصاراً: «${c.short}» يعني «${c.full}»"
         is AgentCommand.SuggestReplies -> "أقترح ردوداً على ${c.contact}"
         is AgentCommand.SendMedia -> "أرسل ${mediaLabel(c.kind, c.count)} إلى ${c.contact}"
+        is AgentCommand.SendVoice -> "أرسل رسالة صوتية إلى ${c.contact}: «${c.text}»"
         else -> "أفتح واتساب"
     }
 
@@ -1138,13 +1167,14 @@ class Agent(private val appContext: Context) {
     /** The user's AI as a tool-calling model (same key and order as [model]). */
     private fun toolModel(job: String? = null): ToolChatModel? =
         AiProvider.entries.firstNotNullOfOrNull { p ->
-            secrets.apiKey(p.secret)?.let { key ->
+            secrets.get(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
                 when (p) {
                     AiProvider.CLAUDE -> AnthropicChat(key, name)
                     AiProvider.GROQ -> OpenAiCompatChat(p.endpoint!!, key, name, p.label,
                         extra = if (name.startsWith("openai/gpt-oss")) buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) }
-                            else buildJsonObject { })
+                            else buildJsonObject { },
+                        fallbackModels = com.genesis.extensions.ModelErrors.groqFallbacks(name))
                     else -> OpenAiCompatChat(p.endpoint!!, key, name, p.label)
                 }
             }
@@ -1405,6 +1435,10 @@ class Agent(private val appContext: Context) {
     }
 
     companion object {
+        /** How long a reply agent runs when the owner gave no time. */
+        const val DEFAULT_REPLY_MINUTES = 60
+        /** File-name start of voice messages GENESIS recorded, so they read as "الرسالة الصوتية". */
+        const val VOICE_PREFIX = "genesis-voice-"
         private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
         private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
         const val JOB_PHONE = "phone"
