@@ -24,7 +24,8 @@ import kotlin.coroutines.resume
  */
 class NaturalVoice(private val context: Context, private val apiKey: String, private val voice: String) {
 
-    class VoiceException(val userMessage: String) : Exception(userMessage)
+    /** [groqSays] is Groq's own reason, kept so Settings can show it when the plain one isn't enough. */
+    class VoiceException(val userMessage: String, val groqSays: String = "") : Exception(userMessage)
 
     suspend fun speak(text: String) = coroutineScope {
         val parts = chunks(text)
@@ -54,13 +55,11 @@ class NaturalVoice(private val context: Context, private val apiKey: String, pri
             val code = c.responseCode
             if (code !in 200..299) {
                 val err = runCatching { c.errorStream?.bufferedReader()?.readText().orEmpty() }.getOrDefault("")
-                val msg = runCatching { Json.parseToJsonElement(err).let { (it as kotlinx.serialization.json.JsonObject)["error"].toString() } }.getOrDefault(err).take(200)
-                throw VoiceException(when {
-                    "terms" in msg -> "صوت Groq العربي يحتاج موافقة على شروطه مرة واحدة: افتح console.groq.com ← Playground ← اختر canopylabs/orpheus-arabic-saudi ووافق على الشروط."
-                    code == 401 -> "مفتاح Groq غير صالح للصوت."
-                    code == 429 -> "وصلتَ لحد الصوت المجاني في Groq الآن."
-                    else -> "تعذّر الصوت الطبيعي (رمز $code)."
-                })
+                val msg = runCatching {
+                    (Json.parseToJsonElement(err) as kotlinx.serialization.json.JsonObject)["error"]!!
+                        .let { it as kotlinx.serialization.json.JsonObject }["message"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+                }.getOrDefault(err).take(300)
+                throw VoiceException(why(code, msg), msg)
             }
             val f = File(context.cacheDir, "voice-${System.nanoTime()}-$index.wav")
             c.inputStream.use { input -> f.outputStream().use { input.copyTo(it) } }
@@ -89,6 +88,20 @@ class NaturalVoice(private val context: Context, private val apiKey: String, pri
 
     companion object {
         const val ENDPOINT = "https://api.groq.com/openai/v1/audio/speech"
+        const val TERMS_PAGE = "https://console.groq.com/playground?model=canopylabs%2Forpheus-arabic-saudi"
+
+        /** Groq's error in plain Arabic, with what to do. */
+        fun why(code: Int, msg: String): String = when {
+            "terms" in msg.lowercase() ->
+                "صوت Groq العربي يحتاج موافقة على شروط نموذج canopylabs/orpheus-arabic-saudi. " +
+                    "الموافقة لازم تكون في نفس الحساب (المنظمة) اللي عملت منه مفتاح Groq المحفوظ في GENESIS، ومن مدير المنظمة. " +
+                    "افتح $TERMS_PAGE وأنت داخل بنفس الحساب ووافق، أو اعمل مفتاحاً جديداً من الحساب اللي وافقت فيه."
+            code == 401 -> "مفتاح Groq المحفوظ لا يصلح للصوت. احذفه من الإعدادات ← الذكاء الاصطناعي والصقه من جديد."
+            code == 429 -> "وصلتَ لحد الصوت المجاني في Groq الآن. سأحاول مرة أخرى بعد دقيقة."
+            code == 404 -> "نموذج الصوت العربي غير متاح لحسابك في Groq الآن."
+            code == 403 -> "رفض Groq طلب الصوت (403). غالباً الحساب مقيّد أو الخدمة غير متاحة من شبكتك."
+            else -> "تعذّر الصوت الطبيعي (رمز $code)."
+        }
         const val MODEL = "canopylabs/orpheus-arabic-saudi"
         const val MAX = 190
         /** (id, Arabic name shown) */

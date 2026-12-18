@@ -221,6 +221,11 @@ class ToolLoop(
                   "عن الحب اقصد") continues or answers the previous one: combine them and act. Resolve pronouns (له، لها، هو، هي)
                   and "it/that" from the conversation. Never ask again something the user already answered; ask at most one
                   question for a request, and only when you truly cannot act.
+                - "واصل الدردشة معه", "رد عليه إذا أرسل", "كلّمه كأنك شخص طبيعي" and the like mean: start the phone's
+                  auto-reply agent for that person (the phone command «رد على <الاسم> لمدة ساعة», with the style as its note).
+                  Its replies are written by the AI from each new message, so never ask the user for a fixed reply text.
+                - When the user picked a person from a list ("عثمان اخوي"), use that exact name for the rest of the chat.
+                - Times in Arabic: "7:03 مساءً" or "7:03 صباحاً", never two markers like "م. ص".
                 - Format answers with simple Markdown (short headings, **bold**, "-" lists). Write links as [title](url).
                 - Your final answer says what you did and what you found, with links when the tools gave them.
             """.trimIndent())

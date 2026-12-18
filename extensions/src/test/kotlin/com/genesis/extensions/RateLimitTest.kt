@@ -94,3 +94,15 @@ class RateLimitTest {
         assertEquals("gsk_abc123", KeyText.clean("\u200f gsk_abc\u200b123\u00a0\n"))
     }
 }
+
+class ArabicCountTest {
+    @Test fun stepsReadCorrectly() {
+        val s = ArabicCount.STEP
+        assertEquals("خطوة واحدة", ArabicCount.of(1, s))
+        assertEquals("خطوتان", ArabicCount.of(2, s))
+        assertEquals("٣ خطوات", ArabicCount.of(3, s))
+        assertEquals("١٠ خطوات", ArabicCount.of(10, s))
+        assertEquals("١١ خطوة", ArabicCount.of(11, s))
+        assertEquals("١٠٣ خطوات", ArabicCount.of(103, s))
+    }
+}

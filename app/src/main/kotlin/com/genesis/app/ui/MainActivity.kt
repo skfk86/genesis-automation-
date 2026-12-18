@@ -125,6 +125,25 @@ internal object Prefs {
         if (message != null) e.putString("last_message", message)
         e.apply()
     }
+    /**
+     * After "which عثمان?" the person's pick is kept for six hours, so the next "رد على عثمان" or
+     * the agent's own follow-up goes to the same person without asking again.
+     */
+    fun pickedContact(c: Context, short: String): String? {
+        val v = p(c).getString("picked_${short.trim()}", null) ?: return null
+        val full = v.substringBefore('\u0001')
+        val at = v.substringAfter('\u0001', "0").toLongOrNull() ?: 0L
+        return full.takeIf { it.isNotBlank() && System.currentTimeMillis() - at < PICK_KEEP_MS }
+    }
+    fun setPendingPick(c: Context, short: String, names: List<String>) =
+        p(c).edit().putString("pending_pick", (listOf(short.trim()) + names).joinToString("\u0001")).apply()
+    /** Called with every contact a command names: if it answers the last "which one?", keep it. */
+    fun notePick(c: Context, contact: String) {
+        val parts = p(c).getString("pending_pick", null)?.split('\u0001') ?: return
+        if (parts.size < 2 || contact.trim() !in parts.drop(1)) return
+        p(c).edit().putString("picked_${parts[0]}", contact.trim() + '\u0001' + System.currentTimeMillis()).remove("pending_pick").apply()
+    }
+    private const val PICK_KEEP_MS = 6 * 60 * 60 * 1000L
     fun aliases(c: Context): Map<String, String> = runCatching {
         kotlinx.serialization.json.Json.decodeFromString(ALIASES, p(c).getString("aliases", null) ?: "{}")
     }.getOrDefault(emptyMap())

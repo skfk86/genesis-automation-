@@ -274,7 +274,7 @@ class Agent(private val appContext: Context) {
                 last == null -> "لا توجد مهمة على الهاتف أحفظها الآن. اطلب مهمة أولاً (مثل: فعّل الوضع الليلي)، وبعد نجاحها احفظها."
                 !RoutineStore.save(appContext, com.genesis.extensions.Routine(name, last.first, last.second, System.currentTimeMillis())) ->
                     "عندك ${RoutineStore.MAX} روتيناً، وهذا الحد. احذف بعضها من الإعدادات ← الروتينات والمحفّزات."
-                else -> "حفظتُ الروتين «$name» (${last.second.size} خطوات). سأنفّذه بعد الآن مباشرة بلا ذكاء اصطناعي، فيكون أسرع ومجانياً.\nاكتب: شغّل روتين $name\nأو اطلبه في وقت محدد: كل يوم الساعة 10 مساءً شغّل روتين $name"
+                else -> "حفظتُ الروتين «$name» (${com.genesis.extensions.ArabicCount.of(last.second.size, com.genesis.extensions.ArabicCount.STEP)}). سأنفّذه بعد الآن مباشرة بلا ذكاء اصطناعي، فيكون أسرع ومجانياً.\nاكتب: شغّل روتين $name\nأو اطلبه في وقت محدد: كل يوم الساعة 10 مساءً شغّل روتين $name"
             })
             if (last != null) lastTrace = null
             ChatHistory.save(appContext, items)
@@ -759,6 +759,13 @@ class Agent(private val appContext: Context) {
     /** The last person and message, so "أرسل لها مرة أخرى" works next time. */
     private fun remember(c: AgentCommand) {
         when (c) {
+            is AgentCommand.SendMessage -> c.contact
+            is AgentCommand.ReadChat -> c.contact
+            is AgentCommand.AutoReply -> c.contact
+            is AgentCommand.SuggestReplies -> c.contact
+            else -> null
+        }?.let { Prefs.notePick(appContext, it) }
+        when (c) {
             is AgentCommand.SendMessage -> Prefs.setLast(appContext, c.contact, c.message)
             is AgentCommand.ReadChat -> Prefs.setLast(appContext, c.contact, null)
             is AgentCommand.AutoReply -> Prefs.setLast(appContext, c.contact, null)
@@ -770,6 +777,11 @@ class Agent(private val appContext: Context) {
     private fun replyStyle(c: AgentCommand.AutoReplyStyle, reply: ChatItem) {
         val s = AutoReply.setStyle(appContext, c.instruction)
         if (s == null) {
+            // "كلّمه كأنك شخص طبيعي" right after talking about someone: start answering that person
+            // with this style, instead of asking the owner to start an agent first.
+            Prefs.lastContact(appContext)?.let { last ->
+                return autoReply(AgentCommand.AutoReply(last, DEFAULT_REPLY_MINUTES, c.instruction), reply)
+            }
             reply.text = "لا يوجد رد تلقائي يعمل الآن. ابدأه أولاً، مثلاً: رد على ${Prefs.lastContact(appContext) ?: "أحمد"} لمدة ساعة\nثم أخبرني كيف تريد الرد."
             reply.status = Status.NEEDS_YOU
             return
@@ -782,8 +794,7 @@ class Agent(private val appContext: Context) {
     /** Applies the user's short names (اختصار: أبوي = الوالد) to every contact in [c]. */
     private fun withAliases(c: AgentCommand): AgentCommand {
         val aliases = Prefs.aliases(appContext)
-        if (aliases.isEmpty()) return c
-        fun r(name: String) = aliases[name.trim()] ?: name
+        fun r(name: String) = aliases[name.trim()] ?: Prefs.pickedContact(appContext, name) ?: name
         return when (c) {
             is AgentCommand.SendMessage -> c.copy(contact = r(c.contact))
             is AgentCommand.ReadChat -> c.copy(contact = r(c.contact))
@@ -971,6 +982,7 @@ class Agent(private val appContext: Context) {
         if (r.result != RunResult.FAILED || r.steps.lastOrNull()?.label != WhatsAppRecipes.STEP_PICK) return
         val names = WhatsAppRecipes.candidateNames(pickScreen ?: return, contact)
         if (names.isEmpty()) return
+        Prefs.setPendingPick(appContext, contact, names)
         reply.text = if (names.size == 1) "هل تقصد «${names[0]}»؟ اضغط الاسم لأكمل." else "وجدت أكثر من اسم فيه «$contact». اختر الشخص الصحيح:"
         names.forEach { reply.choices += it to commandFor(it) }
     }
@@ -1346,6 +1358,8 @@ class Agent(private val appContext: Context) {
     }
 
     companion object {
+        /** How long a reply agent runs when the owner gave no time. */
+        const val DEFAULT_REPLY_MINUTES = 60
         private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
         private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
         const val JOB_PHONE = "phone"
