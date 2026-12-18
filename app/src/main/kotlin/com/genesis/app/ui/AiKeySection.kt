@@ -59,12 +59,27 @@ internal enum class AiProvider(
     GEMINI("Gemini", SecretStore.GEMINI_KEY, "https://aistudio.google.com/apikey", "من Google، وفيه استخدام مجاني محدود",
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash"),
     DEEPSEEK("DeepSeek", SecretStore.DEEPSEEK_KEY, "https://platform.deepseek.com/api_keys", "قوي ورخيص جداً",
-        "https://api.deepseek.com/chat/completions", "deepseek-chat");
+        "https://api.deepseek.com/chat/completions", "deepseek-chat"),
+    /** Any OpenAI-compatible service (Runcomputer, a self-hosted server…): base URL + key + model. Never the default. */
+    CUSTOM("مخصص", SecretStore.CUSTOM_KEY, "", "أي مزوّد متوافق مع OpenAI: اكتب عنوانه ومفتاحه واسم النموذج",
+        null, "");
+
+    /** The chat completions address: fixed for known providers, built from the saved base URL for [CUSTOM]. */
+    fun url(c: Context): String? = endpoint ?: if (this == CUSTOM) customUrl(Prefs.customBaseUrl(c)) else null
 
     /** The model the person chose for this provider, or its default. */
     fun model(c: Context): String = Prefs.aiModel(c, name) ?: defaultModel
 
     companion object {
+        /** "https://api.x.com/v1" -> ".../v1/chat/completions"; only https addresses are accepted. */
+        fun customUrl(base: String?): String? {
+            val b = base?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") && it.length > 10 } ?: return null
+            return if (b.endsWith("/chat/completions")) b else "$b/chat/completions"
+        }
+
+        const val RUNCOMPUTER_URL = "https://api.runcomputer.id/v1"
+        const val RUNCOMPUTER_MODEL = "deepseek-v4.1-flash"
+
         /** Some provider's key is saved (the agent can think). */
         fun active(store: SecretStore): AiProvider? = entries.firstOrNull { store.has(it.secret) }
 
@@ -73,7 +88,7 @@ internal enum class AiProvider(
          * others as backups in this order. The agent moves down the list when one is over its limit.
          */
         fun chain(store: SecretStore, c: Context): List<AiProvider> {
-            val saved = entries.filter { store.state(it.secret) == SecretStore.State.OK }
+            val saved = entries.filter { store.state(it.secret) == SecretStore.State.OK && (it != CUSTOM || (it.url(c) != null && it.model(c).isNotBlank())) }
             val main = Prefs.primaryProvider(c)?.let { n -> saved.firstOrNull { it.name == n } }
             return listOfNotNull(main) + saved.filter { it != main }
         }
@@ -169,17 +184,40 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "مفتاح ${chosen.label}" },
             )
         }
-        Text(
-            "احصل على مفتاح ${chosen.label}",
+        if (chosen == AiProvider.CUSTOM) {
+            var base by remember { mutableStateOf(Prefs.customBaseUrl(context).orEmpty()) }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (base.isEmpty()) Text("عنوان المزوّد، مثل https://api.example.com/v1", color = Calm.Muted, fontSize = 12.sp)
+                BasicTextField(
+                    value = base, onValueChange = { base = it.trim().take(200); Prefs.setCustomBaseUrl(context, base); version++ }, singleLine = true,
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 13.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "عنوان المزوّد" },
+                )
+            }
+            if (base.isNotEmpty() && AiProvider.customUrl(base) == null)
+                Text("العنوان يجب أن يبدأ بـ https://", color = Calm.Danger, fontSize = 12.sp)
+            Text(
+                "تعبئة Runcomputer تلقائياً",
+                color = Calm.Accent, fontSize = 14.sp,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                    base = AiProvider.RUNCOMPUTER_URL; Prefs.setCustomBaseUrl(context, base)
+                    if (Prefs.aiModel(context, AiProvider.CUSTOM.name) == null) Prefs.setAiModel(context, AiProvider.CUSTOM.name, AiProvider.RUNCOMPUTER_MODEL)
+                    version++
+                }.padding(vertical = 6.dp),
+            )
+            Text("تنبيه: هذا مزوّد خارجي غير معروف السياسة. رسائلك وأوامرك تمر عبر خادمه، فلا تجعله الأساسي إن كان الأمر يهمّك.", color = Calm.Muted, fontSize = 12.sp)
+        }
+        if (chosen.keyUrl.isNotEmpty() || Prefs.customBaseUrl(context)?.contains("runcomputer") == true) Text(
+            "احصل على مفتاح ${if (chosen == AiProvider.CUSTOM) "Runcomputer" else chosen.label}",
             color = Calm.Accent, fontSize = 14.sp,
             modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse(chosen.keyUrl))) }
+                .clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse(chosen.keyUrl.ifEmpty { "https://runcomputer.id/" }))) }
                 .padding(vertical = 6.dp),
         )
         if (chosen != AiProvider.CLAUDE) {
-            var model by remember(chosen) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
+            var model by remember(chosen, version) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
             Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (model.isEmpty()) Text("النموذج: ${chosen.defaultModel} (اتركه كما هو أو اكتب غيره)", color = Calm.Muted, fontSize = 12.sp)
+                if (model.isEmpty()) Text(if (chosen == AiProvider.CUSTOM) "اسم النموذج (مطلوب)" else "النموذج: ${chosen.defaultModel} (اتركه كما هو أو اكتب غيره)", color = Calm.Muted, fontSize = 12.sp)
                 BasicTextField(
                     value = model, onValueChange = { model = it.trim().take(80); Prefs.setAiModel(context, chosen.name, model) }, singleLine = true,
                     textStyle = TextStyle(color = Calm.Text, fontSize = 13.sp), cursorBrush = SolidColor(Calm.Accent),
