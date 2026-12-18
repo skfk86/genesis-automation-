@@ -82,6 +82,7 @@ class SecretStore(context: Context) {
         const val OPENROUTER_KEY = "openrouter_api_key"
         const val GEMINI_KEY = "gemini_api_key"
         const val DEEPSEEK_KEY = "deepseek_api_key"
+        const val CUSTOM_KEY = "custom_api_key"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "genesis_secret_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

@@ -83,6 +83,9 @@ internal object Prefs {
     /** Adhan reminders: the city ("name|lat|lng") they are for, or null when off. */
     fun prayerAlerts(c: Context): String? = p(c).getString("prayer_alerts", null)
     fun setPrayerAlerts(c: Context, v: String?) = p(c).edit().putString("prayer_alerts", v).apply()
+    /** Base URL of the person's own OpenAI-compatible provider, e.g. https://api.runcomputer.id/v1. */
+    fun customBaseUrl(c: Context): String? = p(c).getString("custom_base_url", null)?.takeIf { it.isNotBlank() }
+    fun setCustomBaseUrl(c: Context, v: String) = p(c).edit().putString("custom_base_url", v.trim()).apply()
     fun keylessFallback(c: Context): Boolean = p(c).getBoolean("keyless_fallback", false)
     fun setKeylessFallback(c: Context, on: Boolean) = p(c).edit().putBoolean("keyless_fallback", on).apply()
     /** How fast replies are spoken in voice conversation (1.0 = normal). */
