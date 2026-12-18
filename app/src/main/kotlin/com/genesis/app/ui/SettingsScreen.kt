@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,11 +55,18 @@ import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 
+/** The parts of Settings. The main page is a short list; each part opens on its own page. */
+private enum class SettingsPage(val title: String) {
+    PERMISSIONS("الأذونات"), AI("الذكاء الاصطناعي"), SENDING("الإرسال والموافقة"), AUTO_REPLY("وكلاء الرد"),
+    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ABOUT("حول GENESIS"),
+}
+
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SettingsPage?>(null) }
 
     // Permissions can change in Android's own screens: refresh while this page is open.
     var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
@@ -71,241 +81,342 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
         }
     }
     val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactsOn = it }
+    val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Header
-        val ready = listOf(serviceOn, notifOn, contactsOn).count { it }
-        ScreenHeader(
-            "الإعدادات", if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة",
-            subtitleColor = if (ready == 3) Calm.Accent else Calm.Amber, onBack = onBack,
-        )
-
-        // A new version (or an update in progress) goes first, so the chat banner lands right on it.
-        val updateOnTop = com.genesis.app.update.Updater.available != null
-        if (updateOnTop) Card { UpdatePanel() }
-
-        // Task history: one tap from the top of settings.
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Calm.Surface)
-                .border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                .clickable(onClick = onOpenHistory).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
+    androidx.compose.animation.AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            val inward = targetState != null
+            (androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(240)) { w -> if (inward) -w / 6 else w / 6 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) togetherWith
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+        },
+        label = "settings-page",
+    ) { current ->
+        Column(
+            Modifier.fillMaxSize().background(Calm.Bg).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("سجل المهام", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("كل ما فعلتُه، ومتى، وهل نجح", color = Calm.Muted, fontSize = 13.sp)
-            }
-            Text("←", color = Calm.Accent, fontSize = 18.sp)
-        }
-
-        // Skills and connectors (GitHub, any MCP server).
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Calm.Surface)
-                .border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                .clickable(onClick = onOpenExtensions).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("المهارات والموصلات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("اربط GitHub وأي خادم MCP، وأضف مهارات جديدة", color = Calm.Muted, fontSize = 13.sp)
-            }
-            Text("←", color = Calm.Accent, fontSize = 18.sp)
-        }
-
-        SectionLabel("الأذونات")
-        Card {
-            PermissionRow("خدمة تسهيل الاستخدام", "لأعمل داخل واتساب وGmail تحت الستارة", serviceOn, "تفعيل") { onOpenSetup() }
-            Divider()
-            PermissionRow("الوصول إلى الإشعارات", "للإرسال من الإشعار، «ماذا فاتني؟» والرد التلقائي", notifOn, "تفعيل") {
-                open(context, AutoReply.accessSettings())
-            }
-            Divider()
-            PermissionRow("جهات الاتصال", "لأفتح المحادثة مباشرة بالرقم: أسرع وأدق. تبقى على هاتفك", contactsOn, "السماح") {
-                askContacts.launch(android.Manifest.permission.READ_CONTACTS)
-            }
-        }
-
-        SectionLabel("الذكاء الاصطناعي")
-        Card {
-            StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
-            AiKeySection(onChanged = { provider = AiProvider.active(store) })
-        }
-
-        SectionLabel("الإرسال")
-        var auto by remember { mutableStateOf(Prefs.autoApprove(context)) }
-        Card {
-            Text("الموافقة قبل الإرسال", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Segmented(
-                listOf("اسأل كل مرة", "أرسل تلقائياً"), if (auto) 1 else 0,
-            ) { i -> auto = i == 1; Prefs.setAutoApprove(context, auto) }
-            Text(
-                if (auto) "أرسل بدون سؤال. للأمان: أفتح المحادثة فقط عند تطابق اسم واحد، وأتأكد من اسم المحادثة قبل الكتابة. زر الإيقاف وخفض الصوت يبقيان فعّالين."
-                else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل». (موصى به)",
-                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
-            )
-        }
-
-        SectionLabel("وكلاء الرد")
-        var agents by remember { mutableStateOf(AutoReply.sessions(context)) }
-        LaunchedEffect(Unit) { while (true) { delay(5_000); agents = AutoReply.sessions(context) } }
-        var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
-        Card {
-            if (agents.isEmpty()) {
-                StatusChip(false, "لا يعمل أي وكيل الآن", neutral = true)
-                Text(
-                    "لكل شخص وكيل خاص يرد عليه بسياق محادثته (حتى ${AutoReply.MAX_AGENTS} أشخاص معاً). اكتب في المحادثة مثلاً:\nرد على سناء لمدة ساعة\nثم وجّهه: رد على سناء بأني بجيها بعد المغرب",
-                    color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            if (current == null) {
+                ScreenHeader(
+                    "الإعدادات", if (ready == 3) "كل شيء جاهز ✓" else "$ready من 3 أذونات مفعّلة",
+                    subtitleColor = if (ready == 3) Calm.Accent else Calm.Amber, onBack = onBack,
                 )
-            } else {
-                StatusChip(true, "${agents.size} ${if (agents.size == 1) "وكيل يعمل" else "وكلاء يعملون"} الآن")
-                agents.forEach { s ->
-                    Column(
-                        Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🤖 ${s.matchedName ?: s.contact}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                            Pill("إيقاف", danger = true) { AutoReply.stop(context, s.contact); agents = AutoReply.sessions(context) }
-                        }
-                        Text("حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies} ردود", color = Calm.Muted, fontSize = 12.sp)
-                        s.style?.let { Text("تعليماته: «$it»", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp) }
-                    }
+                // A new version goes first, so the chat banner lands right on it.
+                if (com.genesis.app.update.Updater.available != null) Card { UpdatePanel() }
+
+                NavGroup {
+                    NavRow(AppIcons.HISTORY, Calm.Accent, "سجل المهام", "كل ما فعلتُه، ومتى، وهل نجح", onClick = onOpenHistory)
+                    NavDivider()
+                    NavRow(AppIcons.PUZZLE, 0xFFB49CFF.toColorLong(), "المهارات والموصلات", "GitHub وخوادم MCP ومهارات جديدة", onClick = onOpenExtensions)
                 }
-                if (agents.size > 1) Pill("إيقاف الكل", danger = true) { AutoReply.stop(context); agents = emptyList() }
-            }
-            Divider()
-            Text("اسمك في الردود", color = Calm.Text, fontSize = 14.sp)
-            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                if (owner.isEmpty()) Text("مثلاً: علوش", color = Calm.Muted, fontSize = 14.sp)
-                BasicTextField(
-                    value = owner, onValueChange = { owner = it.take(30); Prefs.setOwnerName(context, owner) }, singleLine = true,
-                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسمك في الردود" },
-                )
-            }
-            Text("لهجة الردود", color = Calm.Text, fontSize = 14.sp)
-            val dialects = listOf(AiModel.DIALECT_SUDANESE, AiModel.DIALECT_MSA, AiModel.DIALECT_MIRROR)
-            var dialect by remember { mutableStateOf(Prefs.replyDialect(context)) }
-            Segmented(listOf("سودانية", "فصحى بسيطة", "مثل الطرف الآخر"), dialects.indexOf(dialect).coerceAtLeast(0)) { i ->
-                dialect = dialects[i]; Prefs.setReplyDialect(context, dialect)
-            }
-            Text("علامة الرد الآلي", color = Calm.Text, fontSize = 14.sp)
-            val marks = listOf(com.genesis.app.autoreply.AutoReply.MARK_NONE, com.genesis.app.autoreply.AutoReply.MARK_ROBOT, com.genesis.app.autoreply.AutoReply.MARK_PREFIX)
-            var mark by remember { mutableStateOf(Prefs.replyMarker(context)) }
-            Segmented(listOf("بدون علامة", "🤖 بالنهاية", "(رد آلي)"), marks.indexOf(mark).coerceAtLeast(0)) { i ->
-                mark = marks[i]; Prefs.setReplyMarker(context, mark)
-            }
-        }
 
-        SectionLabel("طريقة عمل الوكيل")
-        var planMode by remember { mutableStateOf(Prefs.planMode(context)) }
-        var instructions by remember { mutableStateOf(Prefs.instructions(context)) }
-        var commands by remember { mutableStateOf(Prefs.commands(context)) }
-        var cmdName by remember { mutableStateOf("") }
-        var cmdText by remember { mutableStateOf("") }
-        Card {
-            Text("قبل تنفيذ الطلبات الحرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Segmented(listOf("نفّذ مباشرة", "اعرض الخطة أولاً"), if (planMode) 1 else 0) { i ->
-                planMode = i == 1; Prefs.setPlanMode(context, planMode)
-            }
-            Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            var workView by remember { mutableStateOf(Prefs.workView(context)) }
-            Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
-                workView = if (i == 1) "curtain" else "panel"; Prefs.setWorkView(context, workView)
-            }
-            Text(
-                if (workView == "curtain") "يُغطّى الهاتف أثناء التنفيذ حتى لا تلمس شيئاً بالخطأ."
-                else "ترى واتساب يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
-                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp,
-            )
-            Text(
-                if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
-                else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
-                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
-            )
-            Divider()
-            var web by remember { mutableStateOf(Prefs.webTools(context)) }
-            Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
-            Text("يبحث الوكيل ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
-                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Divider()
-            Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text("يتبعها الوكيل في كل طلب وفي الرد التلقائي. مثلاً: أنا من السودان، أخاطب الناس بلطف، أبوي اسمه في الهاتف «الوالد».",
-                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(14.dp)) {
-                if (instructions.isEmpty()) Text("اكتب تعليماتك هنا…", color = Calm.Muted, fontSize = 14.sp)
-                BasicTextField(
-                    value = instructions, onValueChange = { instructions = it.take(1500); Prefs.setInstructions(context, instructions) },
-                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp, lineHeight = 21.sp), cursorBrush = SolidColor(Calm.Accent),
-                    modifier = Modifier.fillMaxWidth().height(110.dp).semantics { contentDescription = "تعليمات دائمة" },
-                )
-            }
-            Divider()
-            Text("أوامر مختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text("احفظ طلباً طويلاً باسم قصير ثم اكتب /الاسم في المحادثة. استخدم {النص} لمكان ما تكتبه بعد الاسم.",
-                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            commands.forEach { (name, template) ->
-                ListRow("/$name\n$template", "حذف") { Prefs.removeCommand(context, name); commands = Prefs.commands(context) }
-            }
-            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                if (cmdName.isEmpty()) Text("الاسم، مثلاً: صباح", color = Calm.Muted, fontSize = 14.sp)
-                BasicTextField(value = cmdName, onValueChange = { cmdName = it.trim().removePrefix("/").take(24) }, singleLine = true,
-                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسم الأمر" })
-            }
-            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                if (cmdText.isEmpty()) Text("الطلب، مثلاً: ماذا فاتني؟ ثم لخّص أهم 3 أشياء", color = Calm.Muted, fontSize = 14.sp)
-                BasicTextField(value = cmdText, onValueChange = { cmdText = it.take(600) },
-                    textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp), cursorBrush = SolidColor(Calm.Accent),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "نص الأمر" })
-            }
-            val nameOk = com.genesis.extensions.Commands.validName(cmdName)
-            if (cmdName.isNotEmpty() && !nameOk) Text("الاسم كلمة واحدة بلا مسافات (وليس «خطة»).", color = Calm.Danger, fontSize = 12.sp)
-            if (nameOk && cmdText.isNotBlank()) Pill("حفظ الأمر /$cmdName", danger = false) {
-                Prefs.saveCommand(context, cmdName, cmdText); commands = Prefs.commands(context); cmdName = ""; cmdText = ""
-            }
-        }
+                GroupLabel("الأساسيات")
+                NavGroup {
+                    NavRow(AppIcons.SHIELD, if (ready == 3) Calm.Accent else Calm.Amber, "الأذونات",
+                        if (ready == 3) "الثلاثة مفعّلة" else "$ready من 3 مفعّلة", warn = ready < 3) { page = SettingsPage.PERMISSIONS }
+                    NavDivider()
+                    NavRow(AppIcons.SPARKLES, 0xFF7FB2F0.toColorLong(), "الذكاء الاصطناعي",
+                        provider?.let { "${it.label} · ${it.model(context)}" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)") { page = SettingsPage.AI }
+                    NavDivider()
+                    NavRow(AppIcons.SEND, Calm.Accent, "الإرسال والموافقة",
+                        if (Prefs.autoApprove(context)) "أرسل تلقائياً" else "اسأل قبل كل إرسال") { page = SettingsPage.SENDING }
+                }
 
-        SectionLabel("الأسماء المختصرة والمهام")
-        var aliases by remember { mutableStateOf(Prefs.aliases(context)) }
-        var scheduled by remember { mutableStateOf(Scheduler.all(context)) }
-        Card {
-            Text("الأسماء المختصرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            if (aliases.isEmpty()) Text("لا توجد. اكتب مثلاً: اختصار: أبوي = الوالد الغالي", color = Calm.Muted, fontSize = 13.sp)
-            aliases.forEach { (short, full) ->
-                ListRow("«$short» ← $full", "حذف") { Prefs.removeAlias(context, short); aliases = Prefs.aliases(context) }
-            }
-            Divider()
-            Text("المهام المجدولة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            if (scheduled.isEmpty()) Text("لا توجد. اكتب مثلاً: بعد ساعة أرسل لأحمد: وصلت", color = Calm.Muted, fontSize = 13.sp)
-            scheduled.forEach { t ->
-                ListRow("${Scheduler.describe(t)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
-            }
-        }
+                GroupLabel("الوكيل")
+                NavGroup {
+                    val agents = AutoReply.sessions(context)
+                    NavRow(AppIcons.glyphs.getValue("communication").first, Calm.Accent, "وكلاء الرد",
+                        if (agents.isEmpty()) "متوقف" else "${agents.size} يعمل الآن: " + agents.joinToString("، ") { it.matchedName ?: it.contact }) { page = SettingsPage.AUTO_REPLY }
+                    NavDivider()
+                    NavRow(AppIcons.TUNE, 0xFFF5C26B.toColorLong(), "طريقة عمل الوكيل",
+                        listOf(if (Prefs.planMode(context)) "الخطة أولاً" else "تنفيذ مباشر", if (Prefs.workView(context) == "curtain") "غطاء كامل" else "نافذة عائمة", if (Prefs.webTools(context)) "بحث" else "بلا بحث").joinToString(" · ")) {
+                        page = SettingsPage.AGENT
+                    }
+                    NavDivider()
+                    val counts = listOf(Prefs.commands(context).size to "أوامر", Prefs.aliases(context).size to "أسماء", Scheduler.all(context).size to "مجدولة")
+                    NavRow(AppIcons.CLOCK, 0xFF6EA8FE.toColorLong(), "الاختصارات والمهام",
+                        counts.joinToString(" · ") { (n, l) -> "$n $l" }) { page = SettingsPage.SHORTCUTS }
+                }
 
-        SectionLabel("حول")
-        Card {
-            ListRow("تقرير الأداء\n${Engine.history.size} مهمة. النتائج والخطوات فقط، بلا نصوص رسائل", "مشاركة", danger = false) {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "GENESIS report")
-                    .putExtra(Intent.EXTRA_TEXT, Engine.exportJson(context))
-                open(context, Intent.createChooser(send, "مشاركة التقرير"))
+                GroupLabel("التطبيق")
+                NavGroup {
+                    NavRow(AppIcons.INFO, Calm.Muted, "حول والتحديثات", "الإصدار \u2066${BuildConfig.VERSION_NAME}\u2069") { page = SettingsPage.ABOUT }
+                }
+            } else {
+                ScreenHeader(current.title, onBack = { page = null })
+                when (current) {
+                    SettingsPage.PERMISSIONS -> PermissionsPage(serviceOn, notifOn, contactsOn, onOpenSetup) {
+                        askContacts.launch(android.Manifest.permission.READ_CONTACTS)
+                    }
+                    SettingsPage.AI -> Card {
+                        StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
+                        AiKeySection(onChanged = { provider = AiProvider.active(store) })
+                    }
+                    SettingsPage.SENDING -> SendingPage()
+                    SettingsPage.AUTO_REPLY -> AutoReplyPage()
+                    SettingsPage.AGENT -> AgentPage()
+                    SettingsPage.SHORTCUTS -> ShortcutsPage()
+                    SettingsPage.ABOUT -> AboutPage()
+                }
             }
-            if (!updateOnTop) { Divider(); UpdatePanel() }
-            Divider()
-            Text("GENESIS · الإصدار ${BuildConfig.VERSION_NAME}", color = Calm.Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(12.dp))
+    }
+}
+
+private fun Long.toColorLong() = Color(this)
+
+@Composable
+private fun PermissionsPage(serviceOn: Boolean, notifOn: Boolean, contactsOn: Boolean, onOpenSetup: () -> Unit, askContacts: () -> Unit) {
+    val context = LocalContext.current
+    PageHint("GENESIS يحتاج هذه الأذونات ليعمل داخل التطبيقات. كلها تبقى على هاتفك، ويمكنك إيقافها من إعدادات أندرويد في أي وقت.")
+    Card {
+        PermissionRow("خدمة تسهيل الاستخدام", "لأعمل داخل واتساب وGmail تحت الستارة", serviceOn, "تفعيل") { onOpenSetup() }
+        Divider()
+        PermissionRow("الوصول إلى الإشعارات", "للإرسال من الإشعار، «ماذا فاتني؟» والرد التلقائي", notifOn, "تفعيل") {
+            open(context, AutoReply.accessSettings())
+        }
+        Divider()
+        PermissionRow("جهات الاتصال", "لأفتح المحادثة مباشرة بالرقم: أسرع وأدق", contactsOn, "السماح", onAction = askContacts)
     }
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    SectionTitle(text)
+private fun SendingPage() {
+    val context = LocalContext.current
+    var auto by remember { mutableStateOf(Prefs.autoApprove(context)) }
+    Card {
+        Text("الموافقة قبل الإرسال", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Segmented(listOf("اسأل كل مرة", "أرسل تلقائياً"), if (auto) 1 else 0) { i -> auto = i == 1; Prefs.setAutoApprove(context, auto) }
+        Text(
+            if (auto) "أرسل بدون سؤال. للأمان: أفتح المحادثة فقط عند تطابق اسم واحد، وأتأكد من اسم المحادثة قبل الكتابة. زر الإيقاف وخفض الصوت يبقيان فعّالين."
+            else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل». (موصى به)",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+}
+
+@Composable
+private fun AutoReplyPage() {
+    val context = LocalContext.current
+    var agents by remember { mutableStateOf(AutoReply.sessions(context)) }
+    LaunchedEffect(Unit) { while (true) { delay(5_000); agents = AutoReply.sessions(context) } }
+    var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
+    Card {
+        if (agents.isEmpty()) {
+            StatusChip(false, "لا يعمل أي وكيل الآن", neutral = true)
+            Text(
+                "لكل شخص وكيل خاص يرد عليه بسياق محادثته (حتى ${AutoReply.MAX_AGENTS} أشخاص معاً). اكتب في المحادثة مثلاً:\nرد على سناء لمدة ساعة\nثم وجّهه: رد على سناء بأني بجيها بعد المغرب",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            )
+        } else {
+            StatusChip(true, "${agents.size} ${if (agents.size == 1) "وكيل يعمل" else "وكلاء يعملون"} الآن")
+            agents.forEach { s ->
+                Column(
+                    Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🤖 ${s.matchedName ?: s.contact}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Pill("إيقاف", danger = true) { AutoReply.stop(context, s.contact); agents = AutoReply.sessions(context) }
+                    }
+                    Text("حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies} ردود", color = Calm.Muted, fontSize = 12.sp)
+                    s.style?.let { Text("تعليماته: «$it»", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+                }
+            }
+            if (agents.size > 1) Pill("إيقاف الكل", danger = true) { AutoReply.stop(context); agents = emptyList() }
+        }
+    }
+    Card {
+        Text("اسمك في الردود", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        InputBox(owner, "مثلاً: علوش", "اسمك في الردود") { owner = it.take(30); Prefs.setOwnerName(context, owner) }
+        Divider()
+        Text("لهجة الردود", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        val dialects = listOf(AiModel.DIALECT_SUDANESE, AiModel.DIALECT_MSA, AiModel.DIALECT_MIRROR)
+        var dialect by remember { mutableStateOf(Prefs.replyDialect(context)) }
+        Segmented(listOf("سودانية", "فصحى", "مثل الطرف الآخر"), dialects.indexOf(dialect).coerceAtLeast(0)) { i ->
+            dialect = dialects[i]; Prefs.setReplyDialect(context, dialect)
+        }
+        Divider()
+        Text("علامة الرد الآلي", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        val marks = listOf(AutoReply.MARK_NONE, AutoReply.MARK_ROBOT, AutoReply.MARK_PREFIX)
+        var mark by remember { mutableStateOf(Prefs.replyMarker(context)) }
+        Segmented(listOf("بدون", "🤖 بالنهاية", "(رد آلي)"), marks.indexOf(mark).coerceAtLeast(0)) { i ->
+            mark = marks[i]; Prefs.setReplyMarker(context, mark)
+        }
+    }
+}
+
+@Composable
+private fun AgentPage() {
+    val context = LocalContext.current
+    var planMode by remember { mutableStateOf(Prefs.planMode(context)) }
+    var web by remember { mutableStateOf(Prefs.webTools(context)) }
+    var instructions by remember { mutableStateOf(Prefs.instructions(context)) }
+    Card {
+        Text("قبل تنفيذ الطلبات الحرة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Segmented(listOf("نفّذ مباشرة", "الخطة أولاً"), if (planMode) 1 else 0) { i -> planMode = i == 1; Prefs.setPlanMode(context, planMode) }
+        Text(
+            if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
+            else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
+        Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        var workView by remember { mutableStateOf(Prefs.workView(context)) }
+        Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
+            workView = if (i == 1) "curtain" else "panel"; Prefs.setWorkView(context, workView)
+        }
+        Text(
+            if (workView == "curtain") "يُغطّى الهاتف أثناء التنفيذ حتى لا تلمس شيئاً بالخطأ."
+            else "ترى واتساب يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
+        Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
+        Text("يبحث ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+    }
+    Card {
+        Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("يتبعها الوكيل في كل طلب وفي الرد التلقائي. مثلاً: أنا من السودان، أخاطب الناس بلطف.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(14.dp)) {
+            if (instructions.isEmpty()) Text("اكتب تعليماتك هنا…", color = Calm.Muted, fontSize = 14.sp)
+            BasicTextField(
+                value = instructions, onValueChange = { instructions = it.take(1500); Prefs.setInstructions(context, instructions) },
+                textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp, lineHeight = 21.sp, fontFamily = Calm.Font), cursorBrush = SolidColor(Calm.Accent),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).semantics { contentDescription = "تعليمات دائمة" },
+            )
+        }
+        Text("${instructions.length} / 1500", color = Calm.Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun ShortcutsPage() {
+    val context = LocalContext.current
+    var commands by remember { mutableStateOf(Prefs.commands(context)) }
+    var cmdName by remember { mutableStateOf("") }
+    var cmdText by remember { mutableStateOf("") }
+    var aliases by remember { mutableStateOf(Prefs.aliases(context)) }
+    var scheduled by remember { mutableStateOf(Scheduler.all(context)) }
+
+    SectionTitle("المهام المجدولة", "تُنفَّذ في وقتها حتى لو كان التطبيق مغلقاً.")
+    Card {
+        if (scheduled.isEmpty()) EmptyLine("لا توجد. اكتب مثلاً: بعد ساعة أرسل لأحمد: وصلت")
+        scheduled.forEachIndexed { i, t ->
+            if (i > 0) Divider()
+            ListRow("${Scheduler.describe(t)}\n${t.command}", "إلغاء") { Scheduler.cancel(context, t.id); scheduled = Scheduler.all(context) }
+        }
+    }
+
+    SectionTitle("الأسماء المختصرة", "اسم قصير تكتبه بدل اسم جهة الاتصال الكامل.")
+    Card {
+        if (aliases.isEmpty()) EmptyLine("لا توجد. اكتب في المحادثة: اختصار: أبوي = الوالد الغالي")
+        aliases.entries.forEachIndexed { i, (short, full) ->
+            if (i > 0) Divider()
+            ListRow("«$short» ← $full", "حذف") { Prefs.removeAlias(context, short); aliases = Prefs.aliases(context) }
+        }
+    }
+
+    SectionTitle("أوامر مختصرة", "احفظ طلباً طويلاً باسم قصير ثم اكتب /الاسم في المحادثة. {النص} مكان ما تكتبه بعد الاسم.")
+    Card {
+        commands.entries.forEachIndexed { i, (name, template) ->
+            if (i > 0) Divider()
+            ListRow("/$name\n$template", "حذف") { Prefs.removeCommand(context, name); commands = Prefs.commands(context) }
+        }
+        if (commands.isNotEmpty()) Divider()
+        InputBox(cmdName, "الاسم، مثلاً: صباح", "اسم الأمر") { cmdName = it.trim().removePrefix("/").take(24) }
+        InputBox(cmdText, "الطلب، مثلاً: ماذا فاتني؟ ثم لخّص أهم 3 أشياء", "نص الأمر", singleLine = false) { cmdText = it.take(600) }
+        val nameOk = com.genesis.extensions.Commands.validName(cmdName)
+        if (cmdName.isNotEmpty() && !nameOk) Text("الاسم كلمة واحدة بلا مسافات (وليس «خطة»).", color = Calm.Danger, fontSize = 12.sp)
+        if (nameOk && cmdText.isNotBlank()) Pill("حفظ الأمر /$cmdName", danger = false) {
+            Prefs.saveCommand(context, cmdName, cmdText); commands = Prefs.commands(context); cmdName = ""; cmdText = ""
+        }
+    }
+}
+
+@Composable
+private fun AboutPage() {
+    val context = LocalContext.current
+    Card { UpdatePanel() }
+    Card {
+        ListRow("تقرير الأداء\n${Engine.history.size} مهمة. النتائج والخطوات فقط، بلا نصوص رسائل", "مشاركة", danger = false) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "GENESIS report")
+                .putExtra(Intent.EXTRA_TEXT, Engine.exportJson(context))
+            open(context, Intent.createChooser(send, "مشاركة التقرير"))
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Orb(44.dp, active = false)
+        Text("GENESIS", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+        Text("الإصدار \u2066${BuildConfig.VERSION_NAME}\u2069", color = Calm.Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun PageHint(text: String) = Text(text, color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+
+@Composable
+private fun EmptyLine(text: String) = Text(text, color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp)
+
+@Composable
+private fun InputBox(value: String, hint: String, label: String, singleLine: Boolean = true, onChange: (String) -> Unit) {
+    Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        if (value.isEmpty()) Text(hint, color = Calm.Muted, fontSize = 14.sp)
+        BasicTextField(
+            value = value, onValueChange = onChange, singleLine = singleLine,
+            textStyle = TextStyle(color = Calm.Text, fontSize = 14.sp, lineHeight = 21.sp, fontFamily = Calm.Font), cursorBrush = SolidColor(Calm.Accent),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        )
+    }
+}
+
+@Composable
+private fun GroupLabel(text: String) =
+    Text(text, color = Calm.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+
+@Composable
+private fun NavGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Calm.Surface)
+            .border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp)),
+        content = content,
+    )
+}
+
+@Composable
+private fun NavDivider() = Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Calm.Border.copy(alpha = 0.5f)))
+
+/** One row of the settings list: a coloured icon, the name, its current state, and an arrow. */
+@Composable
+private fun NavRow(icon: String, tint: Color, title: String, summary: String, warn: Boolean = false, onClick: () -> Unit) {
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(38.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Glyph(icon, tint, 20.dp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(summary, color = if (warn) Calm.Amber else Calm.Muted, fontSize = 12.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        // Points forward in the reading direction (left in Arabic).
+        Glyph(AppIcons.CHEVRON, Calm.Muted, 20.dp, Modifier.graphicsLayer { scaleX = if (rtl) 1f else -1f })
+    }
 }
 
 @Composable

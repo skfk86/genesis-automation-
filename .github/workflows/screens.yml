@@ -1,0 +1,73 @@
+name: Screens
+
+# Opens every GENESIS screen on an emulator and publishes the screenshots as the
+# `screens-review` pre-release, so the design can be reviewed without a phone.
+# It never touches the `prototype` release that the in-app updater reads.
+on:
+  push:
+    branches: ["claude/project-thread-9kc01e"]
+  workflow_dispatch:
+
+concurrency:
+  group: screens-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install SDK packages
+        run: |
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build APK
+        run: ./gradlew :app:assembleDebug -Pgenesis.requireAndroid=true
+
+      - name: Capture screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            python3 scripts/capture-screens.py screens || true
+            adb logcat -d -s AndroidRuntime:E > screens/crash-log.txt 2>/dev/null || true
+            ls screens
+
+      - name: Publish screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la screens
+          gh release delete screens-review --yes --cleanup-tag || true
+          find screens -size 0 -delete
+          gh release create screens-review screens/* --prerelease --target "$GITHUB_SHA" \
+            --title "GENESIS screens for design review" \
+            --notes "Screenshots of every screen from commit $GITHUB_SHA (emulator, Pixel 6 size). Not an app release."

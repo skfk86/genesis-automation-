@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,10 +58,13 @@ fun SetupScreen(onDone: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             repeat(total) { i -> Box(Modifier.weight(1f).height(4.dp).background(if (i <= step) Calm.Accent else Calm.Border, RoundedCornerShape(2.dp))) }
         }
+        // The step sits in the middle of the free space (no big gap above the buttons) and still scrolls when long.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val viewport = maxHeight
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 32.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport).padding(top = 20.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
         ) {
             Text("الخطوة ${step + 1} من $total", color = Calm.Muted, fontSize = 13.sp)
             when (step) {
@@ -72,7 +76,7 @@ fun SetupScreen(onDone: () -> Unit) {
                     StatusLine(wa, if (wa) "واتساب مثبّت" else "واتساب غير مثبّت على هذا الهاتف")
                 }
                 1 -> {
-                    IconTile("A")
+                    IconTile(AppIcons.SHIELD)
                     Title("اسمح لي باستخدام الشاشة")
                     Body("أحتاج «خدمة تسهيل الاستخدام» (Accessibility) لأقرأ شاشة واتساب وأضغط وأكتب بدلاً منك. أعمل فقط عندما تعطيني أمراً، ويمكنك إيقافي في أي لحظة.")
                     StatusLine(serviceOn, if (serviceOn) "مفعّلة" else "غير مفعّلة بعد")
@@ -100,7 +104,7 @@ fun SetupScreen(onDone: () -> Unit) {
                     }
                 }
                 2 -> {
-                    IconTile("B")
+                    IconTile(AppIcons.BATTERY)
                     Title("أبقِني جاهزاً")
                     Body("بعض الهواتف (مثل شاومي وريدمي) توقف التطبيقات في الخلفية فتتعطل خدمة تسهيل الاستخدام. هذه خطوة اختيارية لكنها مهمة.")
                     Help(
@@ -109,12 +113,13 @@ fun SetupScreen(onDone: () -> Unit) {
                     )
                 }
                 else -> {
-                    IconTile("AI")
+                    IconTile(AppIcons.SPARKLES)
                     Title("الذكاء الاصطناعي (اختياري)")
                     Body("أفهم الأوامر الأساسية بدون إنترنت. إن أضفت مفتاحك الخاص (BYOK) من Groq أو Claude سأفهم الأوامر الحرة وألخّص المحادثات. يُحفظ المفتاح مشفّراً على هاتفك فقط، ويُرسل نص الأمر أو المحادثة إلى المزوّد الذي اخترته فقط عند الحاجة. الإرسال يبقى دائماً بموافقتك.")
                     AiKeySection()
                 }
             }
+        }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (step) {
@@ -132,7 +137,7 @@ fun SetupScreen(onDone: () -> Unit) {
                 }
                 else -> Primary("انتهيت") { onDone() }
             }
-            if (step > 0) Secondary("رجوع") { step -= 1 }
+            if (step > 0) TextAction("رجوع") { step -= 1 }
         }
     }
 }
@@ -143,10 +148,12 @@ fun SetupScreen(onDone: () -> Unit) {
 @Composable private fun Body(s: String) =
     Text(s, color = Calm.Muted, fontSize = 14.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
 
-@Composable private fun IconTile(label: String) {
-    Box(Modifier.size(110.dp).background(Calm.Surface, RoundedCornerShape(34.dp)), contentAlignment = Alignment.Center) {
-        Text(label, color = Calm.Accent, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-    }
+@Composable private fun IconTile(icon: String) {
+    Box(
+        Modifier.size(104.dp).background(Calm.Accent.copy(alpha = 0.10f), RoundedCornerShape(32.dp))
+            .border(1.dp, Calm.Accent.copy(alpha = 0.25f), RoundedCornerShape(32.dp)),
+        contentAlignment = Alignment.Center,
+    ) { Glyph(icon, Calm.Accent, 46.dp) }
 }
 
 @Composable private fun StatusLine(ok: Boolean, text: String) {
@@ -173,11 +180,20 @@ fun SetupScreen(onDone: () -> Unit) {
     ) { Text(label, color = Calm.OnAccent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 }
 
+/** A real (outlined) button, for the second choice on a screen. */
 @Composable internal fun Secondary(label: String, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, Color.Transparent, RoundedCornerShape(24.dp)).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).border(1.dp, Calm.Border, RoundedCornerShape(25.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Calm.Text.copy(alpha = 0.85f), fontSize = 14.sp) }
+    ) { Text(label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+}
+
+/** A quiet text action, such as going back a step. */
+@Composable private fun TextAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Calm.Muted, fontSize = 14.sp) }
 }
 
 internal fun open(context: Context, intent: Intent) {
