@@ -97,7 +97,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
             overlays.showPanel(title, goal, steps, onStop = { stopSignal.stop("stop button") }, onOutsideTouch = {
                 // The person touched the app while we work: stop rather than fight over the screen.
                 // Our own taps also count as "outside", so ignore touches while a gesture of ours plays.
-                if (System.currentTimeMillis() > ownGestureUntil) stopSignal.stop("touched the screen")
+                if (!handingOff && System.currentTimeMillis() > ownGestureUntil) stopSignal.stop("touched the screen")
             })
         }
     }
@@ -153,7 +153,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     val approvalGate = ApprovalGate { r: ApprovalRequest ->
         if (autoApprove) return@ApprovalGate ApprovalDecision.Approved
         val answer = CompletableDeferred<Boolean>()
-        withContext(Dispatchers.Main) { overlays.showApproval(r.title, r.app, r.content) { answer.complete(it) } }
+        withContext(Dispatchers.Main) { overlays.showApproval("${r.title}؟", r.app, r.content) { answer.complete(it) } }
         var result: Boolean? = null
         while (result == null) {
             if (stopSignal.stopRequested) break
@@ -189,6 +189,8 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
+        UiOp.Home -> OpResult(performGlobalAction(GLOBAL_ACTION_HOME), "global home")
+        is UiOp.ImeEnter -> imeEnter(op.target)
         is UiOp.LaunchApp -> op.share?.let { share(op.packageName, it) } ?: launch(op.packageName, op.fresh, op.uri)
     }
 
@@ -198,6 +200,44 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         val b = target.bounds
         return OpResult(gestureTap(b.centerX.toFloat(), b.centerY.toFloat()), "gesture tap")
     }
+
+    /** The keyboard's action key (search, go) on a field: Android 11+ has a direct action for it. */
+    private fun imeEnter(target: UiElement): OpResult {
+        val node = findLive(target) ?: return OpResult(false, "field no longer on screen")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val id = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+            if (node.performAction(id)) return OpResult(true, "ime enter")
+        }
+        return OpResult(false, "no ime enter on this Android")
+    }
+
+    /**
+     * Asks the person on top of the app (the chat is hidden under the curtain): [title] is the
+     * exact action. Cancelled (= no) when the task is stopped.
+     */
+    suspend fun askOnScreen(title: String, header: String, yes: String, no: String, note: String, atTop: Boolean = false, hideCurtain: Boolean = false): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        withContext(Dispatchers.Main) {
+            if (hideCurtain) { handingOff = true; overlays.setCurtainHidden(true) }
+            overlays.showApproval(title, "", "", yes = yes, no = no, header = header, note = note, atTop = atTop) { answer.complete(it) }
+        }
+        var result: Boolean? = null
+        try {
+            while (result == null) {
+                if (stopSignal.stopRequested) break
+                result = withTimeoutOrNull(300) { answer.await() }
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                overlays.hideApproval()
+                if (hideCurtain) { overlays.setCurtainHidden(false); handingOff = false; markOwnInput(1_500) }
+            }
+        }
+        return result == true
+    }
+
+    /** True while the person uses the app themselves (a password): their touches must not stop the task. */
+    @Volatile private var handingOff = false
 
     private fun setText(target: UiElement, text: String): OpResult {
         val node = findLive(target) ?: return OpResult(false, "field no longer on screen")

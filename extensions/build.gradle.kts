@@ -18,6 +18,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":automation:ui"))
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)

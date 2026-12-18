@@ -11,6 +11,10 @@ sealed interface UiOp {
     data class SetText(val target: UiElement, val text: String) : UiOp
     data class Scroll(val container: UiElement?, val direction: ScrollDirection) : UiOp
     data object Back : UiOp
+    /** Android's home screen. */
+    data object Home : UiOp
+    /** The keyboard's action key (search, go, next) on [target], after typing in it. */
+    data class ImeEnter(val target: UiElement) : UiOp
     /** Opens [packageName]; with [uri], opens that link inside it (for example a chat by phone number). */
     data class LaunchApp(val packageName: String, val fresh: Boolean = false, val uri: String? = null, val share: ShareSpec? = null) : UiOp
 
@@ -21,6 +25,8 @@ sealed interface UiOp {
             is SetText -> "set_text #${target.ref} (${text.length} chars)"
             is Scroll -> "scroll ${direction.name.lowercase()}"
             Back -> "back"
+            Home -> "home"
+            is ImeEnter -> "ime_enter #${target.ref}"
             is LaunchApp -> "launch $packageName"
         }
 }

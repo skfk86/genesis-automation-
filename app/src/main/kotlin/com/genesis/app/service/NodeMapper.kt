@@ -113,6 +113,7 @@ internal object NodeMapper {
             focused = n.isFocused,
             password = n.isPassword,
             depth = depth,
+            checked = if (n.isCheckable) n.isChecked else null,
         )
     }
 

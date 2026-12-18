@@ -1,0 +1,98 @@
+package com.genesis.app.agent
+
+import android.content.Context
+import android.content.Intent
+import com.genesis.app.service.GenesisAccessibilityService
+import com.genesis.automation.ui.ActionRisk
+import com.genesis.automation.ui.AppEntry
+import com.genesis.automation.ui.OpResult
+import com.genesis.automation.ui.ScreenSnapshot
+import com.genesis.automation.ui.UiOp
+import com.genesis.extensions.PhoneAgent
+import com.genesis.extensions.PhoneHost
+import com.genesis.extensions.PhoneResult
+import com.genesis.extensions.ToolChatModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Runs [PhoneAgent] on the real phone: the accessibility service reads and drives the screen
+ * under the curtain, risky steps are asked on a card above the app, and a password step hides
+ * the curtain so the person types it themselves.
+ */
+internal class PhoneDriver(private val context: Context) {
+
+    /** Steps for the chat's thinking view, called from any thread. */
+    interface Events {
+        fun step(label: String)
+        fun stepDone(ok: Boolean)
+        fun thought(text: String)
+        fun stopped(): Boolean
+    }
+
+    suspend fun run(goal: String, ai: ToolChatModel, ownerContext: String, events: Events): PhoneResult {
+        val service = GenesisAccessibilityService.instance
+            ?: return PhoneResult(false, "خدمة إمكانية الوصول لـ GENESIS متوقفة، فلا أستطيع استخدام التطبيقات. فعّلها من صفحة الإعداد ثم أعد الطلب.", 0)
+        service.beginTask(title = "أشغّل هاتفك", goal = goal)
+        val host = object : PhoneHost {
+            override val ownPackage: String = context.packageName
+            private var apps: List<AppEntry>? = null
+            private var running = false
+
+            override suspend fun snapshot(): ScreenSnapshot? = service.snapshot()
+            override suspend fun perform(op: UiOp): OpResult = service.perform(op)
+
+            override fun apps(): List<AppEntry> = apps ?: launcherApps().also { apps = it }
+
+            override suspend fun confirm(risk: ActionRisk, what: String): Boolean = service.askOnScreen(
+                title = what,
+                header = "قبل أن أنفّذ · ${risk.arabic}",
+                yes = "نعم، نفّذ",
+                no = "لا",
+                note = "لن أنفّذ هذه الخطوة قبل أن تضغط «نعم، نفّذ».",
+            )
+
+            override suspend fun handToUser(reason: String): Boolean = service.askOnScreen(
+                title = reason,
+                header = "دورك الآن",
+                yes = "تم، تابع",
+                no = "أوقف المهمة",
+                note = "أكمل هذه الخطوة في التطبيق بنفسك ثم اضغط «تم، تابع». لا أكتب كلمات المرور ولا الرموز أبداً.",
+                atTop = true,
+                hideCurtain = true,
+            )
+
+            override fun stopped(): Boolean = service.stopSignal.stopRequested || events.stopped()
+
+            override fun onStep(label: String, index: Int) {
+                if (running) events.stepDone(true)
+                running = true
+                service.showProgress(label, index - 1, index)
+                events.step(label)
+            }
+
+            override fun onStepDone(ok: Boolean) {
+                if (!running) return
+                running = false
+                events.stepDone(ok)
+            }
+
+            override fun onThought(text: String) = events.thought(text)
+            override suspend fun sleep(ms: Long) = delay(ms)
+        }
+        return try {
+            withContext(Dispatchers.Default) { PhoneAgent(ai).run(goal, host, ownerContext) }
+        } finally {
+            withContext(NonCancellable) { service.endTask() }
+        }
+    }
+
+    private fun launcherApps(): List<AppEntry> = runCatching {
+        val pm = context.packageManager
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.packageName }
+    }.getOrDefault(emptyList())
+}

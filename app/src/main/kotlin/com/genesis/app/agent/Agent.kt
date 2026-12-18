@@ -1008,6 +1008,28 @@ class Agent(private val appContext: Context) {
             ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text),
                 isError = item.status == Status.FAILED)
         }
+        val operate = BoundTool(com.genesis.extensions.PhoneAgent.OPERATE_TOOL) operate@{ args ->
+            val goal = args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            if (goal.isEmpty()) return@operate ToolResult("goal is empty", isError = true)
+            val events = object : PhoneDriver.Events {
+                override fun step(label: String) {
+                    main.post { reply.steps += StepLine(label, StepKind.ACTION).apply { state = StepState.RUNNING }; reply.text = "$label…" }
+                }
+                override fun stepDone(ok: Boolean) {
+                    main.post { reply.steps.lastOrNull { it.kind == StepKind.ACTION && it.state == StepState.RUNNING }?.state = if (ok) StepState.DONE else StepState.FAILED }
+                }
+                override fun thought(text: String) {
+                    main.post { reply.steps += StepLine(text, StepKind.THOUGHT).apply { state = StepState.DONE } }
+                }
+                override fun stopped(): Boolean = stopRequested
+            }
+            val r = PhoneDriver(appContext).run(goal, ai, ownerContext(), events)
+            bringBack()
+            GenesisAccessibilityService.instance?.waitForAppOnTop(appContext.packageName)
+            // What the operator read on screen can quote other people: it goes back as data.
+            ToolResult((if (r.stopped) "STOPPED" else if (r.success) "DONE" else "FAILED") + " after ${r.steps} steps:\n" +
+                AgentGuard.asData("شاشة الهاتف · قد تحوي نصوصاً من تطبيقات وأشخاص آخرين", r.summary), isError = !r.success)
+        }
         val listener = object : LoopListener {
             override fun onStep(label: String, tool: ToolSpec?) {
                 val kind = if (tool == null || tool.source != ToolLoop.BUILT_IN) StepKind.TOOL else StepKind.ACTION
@@ -1017,7 +1039,9 @@ class Agent(private val appContext: Context) {
                 main.post { reply.steps += StepLine(text, StepKind.THOUGHT).apply { state = StepState.DONE } }
             }
             override fun onStepDone(ok: Boolean) {
-                main.post { reply.steps.lastOrNull()?.state = if (ok) StepState.DONE else StepState.FAILED }
+                // The phone operator adds its own steps under its tool step: close the tool step itself.
+                main.post { (reply.steps.lastOrNull { it.kind != StepKind.THOUGHT && it.label.startsWith(OPERATE_LABEL) } ?.takeIf { it.state == StepState.RUNNING }
+                    ?: reply.steps.lastOrNull())?.state = if (ok) StepState.DONE else StepState.FAILED }
             }
             override fun stopped(): Boolean = stopRequested
 
@@ -1037,7 +1061,7 @@ class Agent(private val appContext: Context) {
             val step = StepLine("أكتب الخطة قبل أي تنفيذ", StepKind.THOUGHT).apply { state = StepState.RUNNING }
             main.post { reply.steps += step }
             val written = try {
-                loop.plan(text, connectorTools + phone, skills, context)
+                loop.plan(text, connectorTools + phone + operate, skills, context)
             } catch (e: ModelException) {
                 step.state = StepState.FAILED
                 reply.text = e.userMessage
@@ -1055,7 +1079,7 @@ class Agent(private val appContext: Context) {
             context += "\n\nThe owner approved this plan. Follow it; tools that need approval still ask:\n$written"
         }
         val result = try {
-            loop.run(text, connectorTools + phone, skills, listener, context, previous = previousTurns(reply))
+            loop.run(text, connectorTools + phone + operate, skills, listener, context, previous = previousTurns(reply))
         } catch (e: ModelException) {
             reply.text = e.userMessage
             reply.status = Status.FAILED
@@ -1076,6 +1100,7 @@ class Agent(private val appContext: Context) {
     }
 
     companion object {
+        private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
         private val PHONE_TOOL = ToolSpec(
             name = "phone_command",
             description = "Do one thing on this phone with GENESIS's own engine, written as ONE Arabic command the way the user " +
