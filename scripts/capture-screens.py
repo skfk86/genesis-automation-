@@ -75,7 +75,9 @@ def tap(label, exact=False, wait=1.2, required=False):
 def shot(name):
     counter[0] += 1
     path = os.path.join(OUT, f"{counter[0]:02d}-{LOCALE}-{name}.png")
-    time.sleep(0.9)
+    # uiautomator dumps briefly pause other accessibility services; give GENESIS's
+    # service a moment to come back so the screen shows its real state.
+    time.sleep(2.5)
     with open(path, "wb") as f:
         f.write(adb("exec-out", "screencap", "-p"))
     print(f"[screens] {path}")
@@ -119,30 +121,32 @@ def main():
     sh(f"settings put secure enabled_accessibility_services ''")
     launch()
 
-    ar = LOCALE.startswith("ar")
-    if ar:
-        # Setup, one step per screen.
-        shot("setup-1-welcome")
-        tap("ابدأ", exact=True, required=True)
-        shot("setup-2-accessibility-off")
-        tap("كيف أفعّلها؟")
-        shot("setup-2-accessibility-help")
-        # Turn the service on the way a person would after following the help, then continue.
-        sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.service.GenesisAccessibilityService")
-        sh("settings put secure accessibility_enabled 1")
-        time.sleep(3)
-        shot("setup-2-accessibility-on")
-        tap("التالي", exact=True, required=True)
-        shot("setup-3-battery")
-        tap("ماذا أفعل؟")
-        shot("setup-3-battery-help")
-        tap("التالي", exact=True, required=True)
-        scroll_shots("setup-4-ai-key", pages=3)
-        tap("انتهيت", exact=True, required=True)
-    else:
-        sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.service.GenesisAccessibilityService")
-        sh("settings put secure accessibility_enabled 1")
-        time.sleep(2)
+    # Setup, one step per screen (the texts are Arabic in both layouts).
+    shot("setup-1-welcome")
+    tap("ابدأ", exact=True, required=True)
+    shot("setup-2-accessibility-off")
+    primary = find("فتح الإعدادات", exact=True)
+    tap("كيف أفعّلها؟")
+    shot("setup-2-accessibility-help")
+    # Turn the service on the way a person would after following the help, then continue.
+    # "التالي" takes the place of "فتح الإعدادات", so tap where that button was.
+    sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.service.GenesisAccessibilityService")
+    sh("settings put secure accessibility_enabled 1")
+    time.sleep(4)
+    shot("setup-2-accessibility-on")
+    if primary is not None:
+        x, y = bounds(primary)
+        sh(f"input tap {x} {y}")
+        time.sleep(1.5)
+    if find("أبقِني جاهزاً") is None:
+        raise RuntimeError("[screens] did not reach the battery step")
+    shot("setup-3-battery")
+    tap("ماذا أفعل؟")
+    shot("setup-3-battery-help")
+    tap("التالي", exact=True, required=True)
+    scroll_shots("setup-4-ai-key", pages=3)
+    tap("انتهيت", exact=True, required=True)
+    ar = True
 
     # Chat.
     shot("chat-empty")
