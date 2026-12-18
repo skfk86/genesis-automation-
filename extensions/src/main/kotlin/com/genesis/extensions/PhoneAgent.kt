@@ -43,7 +43,14 @@ interface PhoneHost {
     suspend fun sleep(ms: Long)
 }
 
-class PhoneResult(val success: Boolean, val summary: String, val steps: Int, val stopped: Boolean = false)
+class PhoneResult(
+    val success: Boolean,
+    val summary: String,
+    val steps: Int,
+    val stopped: Boolean = false,
+    /** What worked, step by step, to save as a routine. */
+    val trace: List<RoutineStep> = emptyList(),
+)
 
 /**
  * Operates any app like a person (the idea of OpenPhoneUse and phone-agent, written for GENESIS):
@@ -56,6 +63,7 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
 
     suspend fun run(goal: String, host: PhoneHost, extraContext: String = ""): PhoneResult {
         val log = mutableListOf<String>()
+        val trace = mutableListOf<RoutineStep>()
         var plan = ""
         var lastSignature = 0
         var sameCount = 0
@@ -73,18 +81,19 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
             if (turn.text.isNotBlank()) host.onThought(turn.text.trim().take(240))
             if (turn.calls.isEmpty()) {
                 // A plain answer is the end: the model has nothing more to do on screen.
-                return PhoneResult(true, turn.text.ifBlank { "تم." }, step)
+                return PhoneResult(true, turn.text.ifBlank { "تم." }, step, trace = trace)
             }
             turn.calls.firstOrNull { it.name == "update_plan" }?.let { plan = str(it.args, "plan").take(600) }
             val action = turn.calls.firstOrNull { it.name != "update_plan" } ?: continue
             if (action.name == "finish") {
                 val ok = action.args["success"]?.jsonPrimitive?.booleanOrNull ?: true
-                return PhoneResult(ok, str(action.args, "summary").ifBlank { if (ok) "تم." else "لم أكمل المهمة." }, step)
+                return PhoneResult(ok, str(action.args, "summary").ifBlank { if (ok) "تم." else "لم أكمل المهمة." }, step, trace = if (ok) trace else emptyList())
             }
             step++
             val outcome = act(action, view, snap, host, step)
             log += "$step. ${outcome.line}"
             if (outcome.stop) return PhoneResult(false, outcome.line, step, stopped = true)
+            if (outcome.ok) outcome.trace?.let { trace += it }
             host.onStepDone(outcome.ok)
             if (log.size > MAX_LOG) log.removeAt(0)
             host.sleep(if (action.name == "open_app") 1_200 else 450)
@@ -92,7 +101,7 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
         return PhoneResult(false, "توقفتُ بعد $step خطوة دون أن أكمل. آخر ما فعلت: ${log.lastOrNull()?.substringAfter(". ") ?: "-"}", step)
     }
 
-    private class Outcome(val ok: Boolean, val line: String, val stop: Boolean = false)
+    private class Outcome(val ok: Boolean, val line: String, val stop: Boolean = false, val trace: RoutineStep? = null)
 
     private suspend fun act(call: ToolCall, view: ScreenView, snap: ScreenSnapshot, host: PhoneHost, index: Int): Outcome {
         val a = call.args
@@ -107,24 +116,25 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
                 val verdict = RiskGuard.assess(ActionRisk.NONE, found.packageName, null, ownPackage = host.ownPackage)
                 if (verdict is RiskVerdict.Blocked) return Outcome(false, "open_app ${found.label}: blocked: ${verdict.reason}")
                 val r = host.perform(UiOp.LaunchApp(found.packageName))
-                Outcome(r.accepted, "open_app ${found.label}: ${if (r.accepted) "opened" else "failed " + r.detail}")
+                Outcome(r.accepted, "open_app ${found.label}: ${if (r.accepted) "opened" else "failed " + r.detail}",
+                    trace = traceStep(call, null, found.packageName, found.label, ActionRisk.NONE))
             }
             "tap" -> {
                 val t = target() ?: return Outcome(false, "tap: no element [${a["id"]}] on this screen")
                 val label = t.visibleLabel ?: "عنصر بلا اسم"
                 host.onStep("أضغط «${label.take(40)}»", index)
                 val live = stillThere(host, t) ?: return Outcome(false, "tap [${a["id"]}] «$label»: the screen changed before the tap; nothing done")
-                when (val v = RiskGuard.assess(ActionRisk.parse(str(a, "risk")), snap.packageName, label, ownPackage = host.ownPackage)) {
+                val risk = when (val v = RiskGuard.assess(ActionRisk.parse(str(a, "risk")), snap.packageName, label, ownPackage = host.ownPackage)) {
                     is RiskVerdict.Blocked -> return Outcome(false, "tap «$label»: blocked: ${v.reason}. Do not try again; finish and tell the user.")
-                    is RiskVerdict.Ok -> if (v.risk.needsConfirm) {
+                    is RiskVerdict.Ok -> v.risk.also { if (v.risk.needsConfirm) {
                         if (host.stopped()) return Outcome(false, "stopped", stop = true)
                         if (!host.confirm(v.risk, "أضغط «$label»" + str(a, "why").let { if (it.isBlank()) "" else "\n$it" })) {
                             return Outcome(false, "tap «$label»: the user REFUSED. Do not do it; finish and say so.")
                         }
-                    }
+                    } }
                 }
                 val r = host.perform(UiOp.Tap(live))
-                Outcome(r.accepted, "tap «$label»: ${if (r.accepted) "done" else "failed " + r.detail}")
+                Outcome(r.accepted, "tap «$label»: ${if (r.accepted) "done" else "failed " + r.detail}", trace = traceStep(call, t, null, null, risk))
             }
             "type_text" -> {
                 val t = target() ?: return Outcome(false, "type_text: no element [${a["id"]}] on this screen")
@@ -149,21 +159,22 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
                     val again = host.snapshot()?.let { s -> s.elements.firstOrNull { it.editable && it.bounds == live.bounds } } ?: live
                     host.perform(UiOp.ImeEnter(again))
                 }
-                Outcome(true, "type_text into «$label»: typed ${text.length} chars${if (submit) " and pressed enter" else ""}")
+                Outcome(true, "type_text into «$label»: typed ${text.length} chars${if (submit) " and pressed enter" else ""}",
+                    trace = traceStep(call, t, null, null, (verdict as? RiskVerdict.Ok)?.risk ?: ActionRisk.NONE))
             }
             "scroll" -> {
                 val down = str(a, "direction").lowercase() != "up"
                 host.onStep(if (down) "أمرّر للأسفل" else "أمرّر للأعلى", index)
                 val r = host.perform(UiOp.Scroll(target()?.takeIf { it.scrollable }, if (down) ScrollDirection.FORWARD else ScrollDirection.BACKWARD))
-                Outcome(r.accepted, "scroll ${if (down) "down" else "up"}: ${if (r.accepted) "done" else "failed"}")
+                Outcome(r.accepted, "scroll ${if (down) "down" else "up"}: ${if (r.accepted) "done" else "failed"}", trace = traceStep(call, null, null, null, ActionRisk.NONE))
             }
-            "back" -> { host.onStep("أرجع للخلف", index); Outcome(host.perform(UiOp.Back).accepted, "back") }
-            "home" -> { host.onStep("الشاشة الرئيسية", index); Outcome(host.perform(UiOp.Home).accepted, "home") }
+            "back" -> { host.onStep("أرجع للخلف", index); Outcome(host.perform(UiOp.Back).accepted, "back", trace = RoutineStep("back")) }
+            "home" -> { host.onStep("الشاشة الرئيسية", index); Outcome(host.perform(UiOp.Home).accepted, "home", trace = RoutineStep("home")) }
             "wait" -> {
                 val s = (a["seconds"]?.jsonPrimitive?.intOrNull ?: 2).coerceIn(1, 5)
                 host.onStep("أنتظر التحميل", index)
                 host.sleep(s * 1_000L)
-                Outcome(true, "waited ${s}s")
+                Outcome(true, "waited ${s}s", trace = RoutineStep("wait", seconds = s))
             }
             "hand_to_user" -> {
                 val why = str(a, "reason").ifBlank { "أكمل هذه الخطوة بنفسك" }

@@ -11,6 +11,8 @@ import com.genesis.automation.ui.UiOp
 import com.genesis.extensions.PhoneAgent
 import com.genesis.extensions.PhoneHost
 import com.genesis.extensions.PhoneResult
+import com.genesis.extensions.Routine
+import com.genesis.extensions.RoutinePlayer
 import com.genesis.extensions.ToolChatModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -32,7 +34,14 @@ internal class PhoneDriver(private val context: Context) {
         fun stopped(): Boolean
     }
 
-    suspend fun run(goal: String, ai: ToolChatModel, ownerContext: String, events: Events): PhoneResult {
+    suspend fun run(goal: String, ai: ToolChatModel, ownerContext: String, events: Events): PhoneResult =
+        drive(goal, events) { host -> PhoneAgent(ai).run(goal, host, ownerContext) }
+
+    /** Replays a saved routine (no AI): risky steps still ask on screen. */
+    suspend fun play(routine: Routine, events: Events): PhoneResult =
+        drive(routine.goal, events) { host -> RoutinePlayer().play(routine, host) }
+
+    private suspend fun drive(goal: String, events: Events, work: suspend (PhoneHost) -> PhoneResult): PhoneResult {
         val service = GenesisAccessibilityService.instance
             ?: return PhoneResult(false, "خدمة إمكانية الوصول لـ GENESIS متوقفة، فلا أستطيع استخدام التطبيقات. فعّلها من صفحة الإعداد ثم أعد الطلب.", 0)
         service.beginTask(title = "أشغّل هاتفك", goal = goal)
@@ -51,7 +60,8 @@ internal class PhoneDriver(private val context: Context) {
                 header = "قبل أن أنفّذ · ${risk.arabic}",
                 yes = "نعم، نفّذ",
                 no = "لا",
-                note = "لن أنفّذ هذه الخطوة قبل أن تضغط «نعم، نفّذ».",
+                note = "لن أنفّذ هذه الخطوة قبل أن تضغط «نعم، نفّذ». بلا رد خلال دقيقتين أعتبرها «لا».",
+                timeoutMs = 120_000,
             )
 
             override suspend fun handToUser(reason: String): Boolean = service.askOnScreen(
@@ -62,6 +72,7 @@ internal class PhoneDriver(private val context: Context) {
                 note = "أكمل هذه الخطوة في التطبيق بنفسك ثم اضغط «تم، تابع». لا أكتب كلمات المرور ولا الرموز أبداً.",
                 atTop = true,
                 hideCurtain = true,
+                timeoutMs = 5 * 60_000,
             )
 
             override fun stopped(): Boolean = service.stopSignal.stopRequested || events.stopped()
@@ -83,7 +94,7 @@ internal class PhoneDriver(private val context: Context) {
             override suspend fun sleep(ms: Long) = delay(ms)
         }
         return try {
-            withContext(Dispatchers.Default) { PhoneAgent(ai).run(goal, host, ownerContext) }
+            withContext(Dispatchers.Default) { work(host) }
         } finally {
             withContext(NonCancellable) { service.endTask() }
         }

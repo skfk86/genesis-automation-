@@ -112,7 +112,7 @@ object Locator {
     }
 }
 
-internal fun String.normalizedForMatch(): String =
+fun String.normalizedForMatch(): String =
     trim().lowercase().replace(Regex("\\s+"), " ")
         // Arabic letter variants that commonly differ between app versions.
         .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ى', 'ي').replace('ة', 'ه')

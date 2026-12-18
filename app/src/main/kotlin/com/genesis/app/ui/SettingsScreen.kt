@@ -58,7 +58,7 @@ import kotlinx.coroutines.delay
 /** The parts of Settings. The main page is a short list; each part opens on its own page. */
 private enum class SettingsPage(val title: String) {
     PERMISSIONS("الأذونات"), AI("الذكاء الاصطناعي"), SENDING("الإرسال والموافقة"), AUTO_REPLY("وكلاء الرد"),
-    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ABOUT("حول GENESIS"),
+    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ROUTINES("الروتينات والمحفّزات"), ABOUT("حول GENESIS"),
 }
 
 @Composable
@@ -138,6 +138,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     val counts = listOf(Prefs.commands(context).size to "أوامر", Prefs.aliases(context).size to "أسماء", Scheduler.all(context).size to "مجدولة")
                     NavRow(AppIcons.CLOCK, 0xFF6EA8FE.toColorLong(), "الاختصارات والمهام",
                         counts.joinToString(" · ") { (n, l) -> "$n $l" }) { page = SettingsPage.SHORTCUTS }
+                    NavDivider()
+                    NavRow(AppIcons.SPARKLES, 0xFF8BD8A8.toColorLong(), "الروتينات والمحفّزات",
+                        "${com.genesis.app.agent.RoutineStore.all(context).size} روتين · ${com.genesis.app.agent.TriggerStore.all(context).size} محفّز") { page = SettingsPage.ROUTINES }
                 }
 
                 GroupLabel("التطبيق")
@@ -158,6 +161,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     SettingsPage.AUTO_REPLY -> AutoReplyPage()
                     SettingsPage.AGENT -> AgentPage()
                     SettingsPage.SHORTCUTS -> ShortcutsPage()
+                    SettingsPage.ROUTINES -> RoutinesPage()
                     SettingsPage.ABOUT -> AboutPage()
                 }
             }
@@ -195,6 +199,52 @@ private fun SendingPage() {
             else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل». (موصى به)",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
         )
+    }
+}
+
+@Composable
+private fun RoutinesPage() {
+    val context = LocalContext.current
+    var routines by remember { mutableStateOf(com.genesis.app.agent.RoutineStore.all(context)) }
+    var triggers by remember { mutableStateOf(com.genesis.app.agent.TriggerStore.all(context)) }
+    Card {
+        Text("الروتينات", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (routines.isEmpty()) {
+            PageHint("الروتين مهمة نجحت مرة فحفظتُها، فأعيدها بعد ذلك بلا ذكاء اصطناعي: أسرع ومجانية. بعد أي مهمة ناجحة على الهاتف اضغط «💾 احفظها كروتين»، ثم اكتب مثلاً: شغّل روتين الوضع الليلي")
+        }
+        routines.forEach { r ->
+            Column(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔁 ${r.name}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Pill("حذف", danger = true) { com.genesis.app.agent.RoutineStore.delete(context, r.name); routines = com.genesis.app.agent.RoutineStore.all(context) }
+                }
+                Text("${r.steps.size} خطوات · نُفّذ ${r.runs} مرة", color = Calm.Muted, fontSize = 12.sp)
+            }
+        }
+    }
+    Card {
+        Text("المحفّزات", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (triggers.isEmpty()) {
+            PageHint("المحفّز يشغّل أمراً من أوامرك وحده عندما يحدث شيء. اكتب في المحادثة مثلاً:\nلما أوصل الشاحن شغّل الواي فاي\nلما تجيني رسالة واتساب من المدير فعّل الصوت\nلما تضعف البطارية فعّل توفير الطاقة")
+        }
+        triggers.forEach { t ->
+            Column(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("⚡ ${t.describe()}", color = if (t.enabled) Calm.Text else Calm.Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(if (t.enabled) "إيقاف مؤقت" else "تشغيل") {
+                        com.genesis.app.agent.TriggerStore.setEnabled(context, t.id, !t.enabled); triggers = com.genesis.app.agent.TriggerStore.all(context)
+                    }
+                    Pill("حذف", danger = true) { com.genesis.app.agent.TriggerStore.delete(context, t.id); triggers = com.genesis.app.agent.TriggerStore.all(context) }
+                }
+            }
+        }
+        PageHint("المحفّزات تحتاج إذن قراءة الإشعارات، وتعمل والشاشة مفتوحة القفل. لا يُنفّذ إلا كلامك المحفوظ، ولا يُقرأ نص الإشعار كأمر أبداً. وكل خطوة حساسة تسألك قبل تنفيذها.")
     }
 }
 

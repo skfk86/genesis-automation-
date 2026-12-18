@@ -215,7 +215,13 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
      * Asks the person on top of the app (the chat is hidden under the curtain): [title] is the
      * exact action. Cancelled (= no) when the task is stopped.
      */
-    suspend fun askOnScreen(title: String, header: String, yes: String, no: String, note: String, atTop: Boolean = false, hideCurtain: Boolean = false): Boolean {
+    suspend fun askOnScreen(
+        title: String, header: String, yes: String, no: String, note: String,
+        atTop: Boolean = false, hideCurtain: Boolean = false,
+        /** No answer in this time counts as "no", so a task started while the owner is away never hangs. */
+        timeoutMs: Long = 120_000,
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
         val answer = CompletableDeferred<Boolean>()
         withContext(Dispatchers.Main) {
             if (hideCurtain) { handingOff = true; overlays.setCurtainHidden(true) }
@@ -224,7 +230,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         var result: Boolean? = null
         try {
             while (result == null) {
-                if (stopSignal.stopRequested) break
+                if (stopSignal.stopRequested || System.currentTimeMillis() > deadline) break
                 result = withTimeoutOrNull(300) { answer.await() }
             }
         } finally {

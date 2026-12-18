@@ -157,4 +157,54 @@ class PhoneAgentTest {
         assertTrue("has not changed" in model.prompts[3])
         assertFalse("has not changed" in model.prompts[1])
     }
+
+    @Test fun aSuccessfulRunReplaysAsARoutineWithoutTheAi() = runTest {
+        val model = Script(
+            turn("", "open_app", "name" to JsonPrimitive("الساعة")),
+            turn("", "tap", "id" to JsonPrimitive(2), "risk" to JsonPrimitive("none")),
+            turn("", "tap", "id" to JsonPrimitive(9), "risk" to JsonPrimitive("none")), // a miss: not recorded
+            turn("", "type_text", "id" to JsonPrimitive(1), "text" to JsonPrimitive("06:30")),
+            turn("", "tap", "id" to JsonPrimitive(2), "risk" to JsonPrimitive("change")),
+            turn("", "finish", "success" to JsonPrimitive(true), "summary" to JsonPrimitive("تم")),
+        )
+        val first = PhoneAgent(model).run("اضبط منبه 6:30", FakeClockHost())
+        assertEquals(listOf("open_app", "tap", "type", "tap"), first.trace.map { it.action })
+        val routine = Routine("منبه الصباح", "اضبط منبه 6:30", first.trace)
+
+        val host = FakeClockHost()
+        val replay = RoutinePlayer().play(routine, host)
+        assertTrue(replay.success, replay.summary)
+        assertEquals(listOf("06:30"), host.alarms)
+
+        assertEquals(routine, Routines.match("اضبط منبه 6:30", listOf(routine)))
+        assertEquals(routine, Routines.match("شغّل روتين منبه الصباح", listOf(routine)))
+        assertEquals(null, Routines.match("اضبط منبه 7", listOf(routine)))
+    }
+
+    @Test fun routineStopsWhenAStepIsMissingAndStillAsksForRiskySteps() = runTest {
+        val missing = Routine("x", "x", listOf(RoutineStep("open_app", app = "com.android.deskclock"), RoutineStep("tap", label = "Snooze")))
+        val r = RoutinePlayer(tries = 2).play(missing, FakeClockHost())
+        assertFalse(r.success)
+        assertTrue("Snooze" in r.summary)
+
+        val host = FakeClockHost(confirmAnswer = false).apply { alarms += "07:00" }
+        val risky = Routine("y", "y", listOf(RoutineStep("open_app", app = "com.android.deskclock"), RoutineStep("tap", label = "Delete all alarms")))
+        RoutinePlayer().play(risky, host)
+        assertEquals(ActionRisk.DELETE, host.confirms.single().first)
+        assertEquals(listOf("07:00"), host.alarms)
+    }
+
+    @Test fun triggersMatchTheirEventAndCoolDown() {
+        val now = 10_000_000L
+        val all = listOf(
+            Trigger(1, TriggerEvent.NOTIFICATION, "شغّل الوضع الصامت", app = "com.whatsapp", from = "المدير"),
+            Trigger(2, TriggerEvent.CHARGING, "شغّل الواي فاي"),
+            Trigger(3, TriggerEvent.CHARGING, "x", lastFired = now - 1_000),
+            Trigger(4, TriggerEvent.CHARGING, "y", enabled = false),
+        )
+        assertEquals(listOf(1L), Triggers.firing(all, TriggerEvent.NOTIFICATION, now, "com.whatsapp", "رسالة من المدير").map { it.id })
+        assertTrue(Triggers.firing(all, TriggerEvent.NOTIFICATION, now, "com.whatsapp", "أحمد").isEmpty())
+        assertTrue(Triggers.firing(all, TriggerEvent.NOTIFICATION, now, "org.telegram.messenger", "المدير").isEmpty())
+        assertEquals(listOf(2L), Triggers.firing(all, TriggerEvent.CHARGING, now).map { it.id })
+    }
 }

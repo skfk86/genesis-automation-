@@ -275,12 +275,13 @@ object AutoReply {
 
 /** Android delivers WhatsApp notifications here once the user grants "notification access". */
 class GenesisNotificationListener : NotificationListenerService() {
-    override fun onListenerConnected() { instance = this }
-    override fun onListenerDisconnected() { if (instance === this) instance = null }
-    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onListenerConnected() { instance = this; runCatching { com.genesis.app.agent.TriggerHub.start(applicationContext) } }
+    override fun onListenerDisconnected() { if (instance === this) instance = null; runCatching { com.genesis.app.agent.TriggerHub.stop(applicationContext) } }
+    override fun onDestroy() { if (instance === this) instance = null; runCatching { com.genesis.app.agent.TriggerHub.stop(applicationContext) }; super.onDestroy() }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         runCatching { AutoReply.onNotification(applicationContext, sbn) }
+        runCatching { com.genesis.app.agent.TriggerHub.onNotification(applicationContext, sbn) }
     }
 
     companion object {

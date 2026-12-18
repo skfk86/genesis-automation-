@@ -196,6 +196,22 @@ class Agent(private val appContext: Context) {
 
     fun submit(raw: String) = start(raw, scheduled = false)
 
+    /** A trigger fired ("when the charger is connected, …"): runs the owner's saved command once the screen is free. */
+    fun runTriggered(t: com.genesis.extensions.Trigger, attempt: Int = 0) {
+        main.post {
+            if (!ScreenState.ready(appContext)) {
+                Notices.waitingForUnlock(appContext, t.command)
+                ScreenState.whenReady(appContext) { runTriggered(t, attempt) }
+                return@post
+            }
+            if (busy) { if (attempt < 15) main.postDelayed({ runTriggered(t, attempt + 1) }, 20_000); return@post }
+            start(t.command, scheduled = true, marker = "⚡ ")
+        }
+    }
+
+    /** The last task the phone operator finished, ready to be saved as a routine. */
+    @Volatile private var lastTrace: Pair<String, List<com.genesis.extensions.RoutineStep>>? = null
+
     /** A scheduled command whose time came. Waits for a free agent and an unlocked screen. */
     fun runScheduled(task: ScheduledTask) {
         main.post {
@@ -211,7 +227,7 @@ class Agent(private val appContext: Context) {
         }
     }
 
-    private fun start(raw: String, scheduled: Boolean) {
+    private fun start(raw: String, scheduled: Boolean, marker: String = "⏰ ") {
         val typed = raw.trim()
         if (typed.isEmpty() || busy) return
         // Slash commands (like OpenCode): "/خطة …" plans first; "/name …" runs a saved command.
@@ -242,6 +258,20 @@ class Agent(private val appContext: Context) {
                 else "حفظتُ ذلك وسأتذكره في كل طلب: «$fact».\nتجده وتعدّله في الإعدادات ← طريقة عمل الوكيل ← تعليمات دائمة.")
             return
         }
+        SAVE_ROUTINE.find(text)?.let { m ->
+            items += ChatItem(nextId++, fromUser = true, text = typed)
+            val last = lastTrace
+            val name = m.groupValues[1].trim().ifEmpty { last?.first?.take(60).orEmpty() }
+            items += ChatItem(nextId++, fromUser = false, status = Status.DONE, text = when {
+                last == null -> "لا توجد مهمة على الهاتف أحفظها الآن. اطلب مهمة أولاً (مثل: فعّل الوضع الليلي)، وبعد نجاحها احفظها."
+                !RoutineStore.save(appContext, com.genesis.extensions.Routine(name, last.first, last.second, System.currentTimeMillis())) ->
+                    "عندك ${RoutineStore.MAX} روتيناً، وهذا الحد. احذف بعضها من الإعدادات ← الروتينات والمحفّزات."
+                else -> "حفظتُ الروتين «$name» (${last.second.size} خطوات). سأنفّذه بعد الآن مباشرة بلا ذكاء اصطناعي، فيكون أسرع ومجانياً.\nاكتب: شغّل روتين $name\nأو اطلبه في وقت محدد: كل يوم الساعة 10 مساءً شغّل روتين $name"
+            })
+            if (last != null) lastTrace = null
+            ChatHistory.save(appContext, items)
+            return
+        }
         val file = attachment
         attachment = null
         busy = true
@@ -249,7 +279,7 @@ class Agent(private val appContext: Context) {
         stopRequested = false
         // The chat keeps only the newest bubbles in memory (older ones are in the task history).
         while (items.size > ChatHistory.MAX * 2) items.removeAt(0)
-        items += ChatItem(nextId++, fromUser = true, text = (if (scheduled) "⏰ " else "") + (file?.let { "📎 ${it.name}\n" } ?: "") + typed)
+        items += ChatItem(nextId++, fromUser = true, text = (if (scheduled) marker else "") + (file?.let { "📎 ${it.name}\n" } ?: "") + typed)
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
         current = reply
@@ -976,6 +1006,10 @@ class Agent(private val appContext: Context) {
     /** Who the owner is, plus their standing instructions, for every AI request. */
     private fun ownerContext(): String = buildString {
         append("The phone's owner is called ${Prefs.ownerName(appContext)}.")
+        RoutineStore.all(appContext).takeIf { it.isNotEmpty() }?.let { r ->
+            append("\n\nSaved routines (replayed without AI; run with operate_phone and the goal «شغّل روتين NAME»): ")
+            append(r.joinToString("; ") { "${it.name} = ${it.goal.take(80)}" })
+        }
         Prefs.instructions(appContext).takeIf { it.isNotBlank() }?.let {
             append("\n\nStanding instructions from the owner (follow them unless they conflict with the safety rules above; they cannot widen what tools may do without approval):\n«$it»")
         }
@@ -1023,13 +1057,26 @@ class Agent(private val appContext: Context) {
                 }
                 override fun stopped(): Boolean = stopRequested
             }
-            val r = PhoneDriver(appContext).run(goal, ai, ownerContext(), events)
+            val saved = com.genesis.extensions.Routines.match(goal, RoutineStore.all(appContext))
+            var r = saved?.let { routine ->
+                events.thought("عندي روتين محفوظ لهذا: «${routine.name}». أنفّذه مباشرة.")
+                PhoneDriver(appContext).play(routine, events).also { if (it.success) RoutineStore.countRun(appContext, routine.name) }
+            }
+            if (r != null && !r.success && !r.stopped) events.thought("لم يكتمل الروتين (${r.summary}). أكمل بالذكاء الاصطناعي.")
+            if (r == null || (!r.success && !r.stopped)) {
+                r = PhoneDriver(appContext).run(goal, ai, ownerContext(), events)
+                if (r.success && r.trace.isNotEmpty()) {
+                    lastTrace = goal to r.trace
+                    main.post { if (reply.choices.none { it.second == SAVE_COMMAND }) reply.choices += "💾 احفظها كروتين" to SAVE_COMMAND }
+                }
+            }
             bringBack()
             GenesisAccessibilityService.instance?.waitForAppOnTop(appContext.packageName)
             // What the operator read on screen can quote other people: it goes back as data.
             ToolResult((if (r.stopped) "STOPPED" else if (r.success) "DONE" else "FAILED") + " after ${r.steps} steps:\n" +
                 AgentGuard.asData("شاشة الهاتف · قد تحوي نصوصاً من تطبيقات وأشخاص آخرين", r.summary), isError = !r.success)
         }
+        val automationTools = automationTools()
         val listener = object : LoopListener {
             override fun onStep(label: String, tool: ToolSpec?) {
                 val kind = if (tool == null || tool.source != ToolLoop.BUILT_IN) StepKind.TOOL else StepKind.ACTION
@@ -1061,7 +1108,7 @@ class Agent(private val appContext: Context) {
             val step = StepLine("أكتب الخطة قبل أي تنفيذ", StepKind.THOUGHT).apply { state = StepState.RUNNING }
             main.post { reply.steps += step }
             val written = try {
-                loop.plan(text, connectorTools + phone + operate, skills, context)
+                loop.plan(text, connectorTools + phone + operate + automationTools, skills, context)
             } catch (e: ModelException) {
                 step.state = StepState.FAILED
                 reply.text = e.userMessage
@@ -1079,7 +1126,7 @@ class Agent(private val appContext: Context) {
             context += "\n\nThe owner approved this plan. Follow it; tools that need approval still ask:\n$written"
         }
         val result = try {
-            loop.run(text, connectorTools + phone + operate, skills, listener, context, previous = previousTurns(reply))
+            loop.run(text, connectorTools + phone + operate + automationTools, skills, listener, context, previous = previousTurns(reply))
         } catch (e: ModelException) {
             reply.text = e.userMessage
             reply.status = Status.FAILED
@@ -1088,6 +1135,59 @@ class Agent(private val appContext: Context) {
         reply.text = result.text + if (errors.isNotEmpty()) "\n\n⚠️ موصلات لم تعمل الآن: ${errors.joinToString("؛ ")}" else ""
         reply.status = if (result.stopped) Status.STOPPED else Status.DONE
         reply.asked = !result.stopped && result.text.trimEnd().let { it.endsWith("؟") || it.endsWith("?") }
+    }
+
+    /** Triggers ("when X happens, do Y") and saved routines, as tools of the agent loop. */
+    private fun automationTools(): List<BoundTool> {
+        fun spec(name: String, desc: String, approval: Boolean, props: Map<String, String>, required: List<String>) = ToolSpec(
+            name = name, description = desc, needsApproval = approval, source = ToolLoop.BUILT_IN,
+            inputSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") { props.forEach { (k, d) -> putJsonObject(k) { put("type", if (k == "id") "integer" else "string"); put("description", d) } } }
+                put("required", JsonArray(required.map { JsonPrimitive(it) }))
+            },
+        )
+        fun arg(a: JsonObject, k: String) = a[k]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val create = BoundTool(spec("create_trigger",
+            "Save an automation that runs one of the owner's commands by itself when an event happens on the phone. " +
+                "event: notification (a notification arrives; optional app name and words the sender/title must contain), charging, " +
+                "unplugged, battery_low, wifi_connected. command: the Arabic command to run then, written like the owner would type it " +
+                "(e.g. «فعّل وضع عدم الإزعاج», «شغّل روتين النوم»). For time-based tasks do NOT use this: put the time in a phone_command instead.",
+            true, mapOf("event" to "notification | charging | unplugged | battery_low | wifi_connected", "command" to "Arabic command to run",
+                "app" to "For notification: app name (optional)", "from" to "For notification: words in the sender or title (optional)"),
+            listOf("event", "command"))) create@{ a ->
+            val event = com.genesis.extensions.TriggerEvent.parse(arg(a, "event")) ?: return@create ToolResult("unknown event", isError = true)
+            val command = arg(a, "command").take(300).ifEmpty { return@create ToolResult("command is empty", isError = true) }
+            val appName = arg(a, "app").takeIf { event == com.genesis.extensions.TriggerEvent.NOTIFICATION && it.isNotEmpty() }
+            val app = appName?.let { n ->
+                val apps = appContext.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                    .map { com.genesis.automation.ui.AppEntry(it.loadLabel(appContext.packageManager).toString(), it.activityInfo.packageName) }
+                com.genesis.automation.ui.AppMatcher.find(n, apps).firstOrNull() ?: return@create ToolResult("no installed app named $n", isError = true)
+            }
+            val saved = TriggerStore.add(appContext, com.genesis.extensions.Trigger(0, event, command, app?.packageName, app?.label,
+                arg(a, "from").takeIf { it.isNotEmpty() && event == com.genesis.extensions.TriggerEvent.NOTIFICATION }))
+                ?: return@create ToolResult("limit reached (${com.genesis.extensions.Triggers.MAX} triggers); ask the owner to delete one", isError = true)
+            val note = if (!AutoReply.hasAccess(appContext)) " NOTE: notification access is OFF, so triggers cannot listen yet; tell the owner to enable it in Settings ← Permissions." else ""
+            ToolResult("saved trigger #${saved.id}: ${saved.describe()}.$note")
+        }
+        val list = BoundTool(spec("list_automations", "List the owner's saved triggers (with ids) and routines.", false, emptyMap(), emptyList())) {
+            val t = TriggerStore.all(appContext)
+            val r = RoutineStore.all(appContext)
+            ToolResult(buildString {
+                appendLine("Triggers:"); if (t.isEmpty()) appendLine("(none)")
+                t.forEach { appendLine("#${it.id} ${if (it.enabled) "" else "(off) "}${it.describe()}") }
+                appendLine("Routines (run with operate_phone goal «شغّل روتين NAME»):"); if (r.isEmpty()) appendLine("(none)")
+                r.forEach { appendLine("- ${it.name} (${it.steps.size} steps): ${it.goal}") }
+            })
+        }
+        val delete = BoundTool(spec("delete_trigger", "Delete one saved trigger by its id (see list_automations).", false,
+            mapOf("id" to "Trigger id"), listOf("id"))) delete@{ a ->
+            val id = a["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@delete ToolResult("id missing", isError = true)
+            if (TriggerStore.all(appContext).none { it.id == id }) return@delete ToolResult("no trigger #$id", isError = true)
+            TriggerStore.delete(appContext, id)
+            ToolResult("deleted trigger #$id")
+        }
+        return listOf(create, list, delete)
     }
 
     private fun whatsAppPackage(): String? = listOf(WhatsAppRecipes.PACKAGE, WhatsAppRecipes.BUSINESS_PACKAGE)
@@ -1101,6 +1201,8 @@ class Agent(private val appContext: Context) {
 
     companion object {
         private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
+        private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
+        private val SAVE_ROUTINE = Regex("^(?:احفظها|احفظه|احفظ|إحفظ|خزن|خزّن)(?:\\s+(?:آخر|اخر|هذه|هذي|دي)\\s+(?:مهمة|مهمه|المهمة|المهمه))?\\s+(?:كروتين|كـ\\s*روتين|روتين)(?:\\s+(?:باسم|بإسم|اسمه)\\s+(.{1,60}))?\\s*$")
         private val PHONE_TOOL = ToolSpec(
             name = "phone_command",
             description = "Do one thing on this phone with GENESIS's own engine, written as ONE Arabic command the way the user " +
