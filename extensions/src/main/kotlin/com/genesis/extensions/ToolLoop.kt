@@ -23,6 +23,8 @@ interface LoopListener {
     suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean
     /** Checked between steps: true stops the loop (the person pressed stop). */
     fun stopped(): Boolean = false
+    /** One line for the task history's details (what the model asked for, what each tool answered). */
+    fun onTrace(tag: String, text: String) {}
 }
 
 class LoopResult(val text: String, val steps: Int, val toolsUsed: List<String>, val stopped: Boolean = false)
@@ -48,6 +50,7 @@ class ToolLoop(
     ): LoopResult {
         val all = tools + skillTool(skills)
         val chosen = if (all.size > routeAbove) route(request, all, listener) else all
+        listener.onTrace("tools", "${chosen.size} of ${all.size}: " + chosen.joinToString(", ") { it.spec.name })
         val byName = chosen.associateBy { it.spec.name }
         val system = systemPrompt(skills, extraContext)
         val history = mutableListOf<Msg>()
@@ -62,6 +65,8 @@ class ToolLoop(
             if (listener.stopped()) return LoopResult("أوقفتُ المهمة.", steps, used, stopped = true)
             compact(history)
             val turn = model.turn(system, history, chosen.map { it.spec })
+            listener.onTrace("model", (if (turn.text.isNotBlank()) "«${turn.text.trim()}» " else "") +
+                turn.calls.joinToString(" ; ") { "${it.name}(${it.args})" }.ifEmpty { "(final answer)" })
             if (turn.calls.isEmpty()) return LoopResult(turn.text.ifBlank { "تم." }, steps, used)
             if (turn.text.isNotBlank()) listener.onThought(turn.text.trim().take(300))
             history += Msg.Assistant(turn.text, turn.calls)
@@ -70,12 +75,14 @@ class ToolLoop(
                 steps++
                 val tool = byName[call.name]
                 if (tool == null) {
+                    listener.onTrace("error", "no tool named ${call.name}")
                     results += call to ToolResult("لا توجد أداة بهذا الاسم: ${call.name}", isError = true)
                     continue
                 }
                 listener.onStep(stepLabel(tool.spec), tool.spec)
                 if (tool.spec.needsApproval && !listener.approve(tool.spec, call.args)) {
                     listener.onStepDone(false)
+                    listener.onTrace("ask", "owner refused ${call.name}")
                     results += call to ToolResult("رفض المستخدم هذه الخطوة. لا تكررها؛ أخبره بما لم يتم.", isError = true)
                     continue
                 }
@@ -87,12 +94,14 @@ class ToolLoop(
                     ToolResult((e as? McpException)?.userMessage ?: "فشلت الأداة: ${e.javaClass.simpleName} ${e.message.orEmpty().take(160)}", isError = true)
                 }
                 used += tool.spec.name
+                listener.onTrace("result", "${call.name} ${if (r.isError) "ERROR" else "ok"}: ${r.text}")
                 listener.onStepDone(!r.isError)
                 results += call to ToolResult(wrap(tool.spec, r.text), r.isError)
             }
             history += Msg.Results(results)
         }
         // Out of steps: ask for a plain answer about what was done.
+        listener.onTrace("limit", "out of steps ($maxSteps)")
         history += Msg.User("توقف عن استخدام الأدوات الآن. اكتب للمستخدم باختصار ما تم وما لم يتم.")
         val last = runCatching { model.turn(system, history, emptyList()).text }.getOrNull()
         return LoopResult(last?.takeIf { it.isNotBlank() } ?: "توقفتُ بعد $maxSteps خطوات دون إنهاء المهمة.", steps, used)

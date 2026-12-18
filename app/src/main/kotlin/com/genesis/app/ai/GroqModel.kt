@@ -60,7 +60,7 @@ class GroqModel(
             connectTimeout = 10_000
             readTimeout = 30_000
             doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
+            if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey") // keyless lane: none
             setRequestProperty("Content-Type", "application/json")
         }
         try {

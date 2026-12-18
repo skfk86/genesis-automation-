@@ -55,7 +55,7 @@ internal enum class AiProvider(
     CLAUDE("Claude", SecretStore.CLAUDE_KEY, "https://console.anthropic.com/settings/keys", "أدق في الفهم، مدفوع",
         null, "claude-opus-5-5"),
     OPENROUTER("OpenRouter", SecretStore.OPENROUTER_KEY, "https://openrouter.ai/settings/keys", "مئات النماذج بمفتاح واحد، منها نماذج مجانية",
-        "https://openrouter.ai/api/v1/chat/completions", "openrouter/auto"),
+        "https://openrouter.ai/api/v1/chat/completions", com.genesis.extensions.OpenRouterSignIn.FREE_MODEL),
     GEMINI("Gemini", SecretStore.GEMINI_KEY, "https://aistudio.google.com/apikey", "من Google، وفيه استخدام مجاني محدود",
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash"),
     DEEPSEEK("DeepSeek", SecretStore.DEEPSEEK_KEY, "https://platform.deepseek.com/api_keys", "قوي ورخيص جداً",
@@ -65,26 +65,89 @@ internal enum class AiProvider(
     fun model(c: Context): String = Prefs.aiModel(c, name) ?: defaultModel
 
     companion object {
-        /** The provider whose key is saved, in this order (the agent uses the same order). */
+        /** Some provider's key is saved (the agent can think). */
         fun active(store: SecretStore): AiProvider? = entries.firstOrNull { store.has(it.secret) }
+
+        /**
+         * Every provider with a readable saved key: the main one the person chose first, then the
+         * others as backups in this order. The agent moves down the list when one is over its limit.
+         */
+        fun chain(store: SecretStore, c: Context): List<AiProvider> {
+            val saved = entries.filter { store.state(it.secret) == SecretStore.State.OK }
+            val main = Prefs.primaryProvider(c)?.let { n -> saved.firstOrNull { it.name == n } }
+            return listOfNotNull(main) + saved.filter { it != main }
+        }
     }
 }
 
-/** Provider choice + key field. Saving a key for one provider removes the other's. */
+/**
+ * Free start with one tap (OpenRouter sign-in), then the provider keys. Several keys can be saved:
+ * the chosen one is the main AI and the others are automatic backups when it hits its limit.
+ */
 @Composable
 internal fun AiKeySection(onChanged: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
-    var active by remember { mutableStateOf(AiProvider.active(store)) }
-    var chosen by remember { mutableStateOf(active ?: AiProvider.GROQ) }
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableStateOf(0) } // bumps after every change so the lists below re-read
+    val chain = remember(version) { AiProvider.chain(store, context) }
+    var chosen by remember { mutableStateOf(chain.firstOrNull() ?: AiProvider.GROQ) }
     var key by remember { mutableStateOf("") }
+    var signingIn by remember { mutableStateOf(false) }
+    var signInResult by remember { mutableStateOf<String?>(null) }
+    fun changed() { version++; onChanged() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (AiProvider.OPENROUTER !in chain) {
+            Primary(if (signingIn) "أكمل تسجيل الدخول في المتصفح…" else "ابدأ مجاناً بزر واحد") {
+                if (signingIn) return@Primary
+                signingIn = true; signInResult = null
+                scope.launch {
+                    signInResult = runCatching {
+                        com.genesis.extensions.LoopbackReceiver().use { rx ->
+                            val flow = com.genesis.extensions.OpenRouterSignIn()
+                            // OpenRouter accepts localhost callbacks on any port; the receiver listens on 127.0.0.1.
+                            val pending = flow.start(rx.redirectUri.replace("127.0.0.1", "localhost"))
+                            open(context, Intent(Intent.ACTION_VIEW, Uri.parse(pending.url)))
+                            val answer = rx.await()
+                            answer["error"]?.let { error("ألغيتَ تسجيل الدخول.") }
+                            flow.finish(pending, answer["code"].orEmpty())
+                        }
+                    }.fold(
+                        onSuccess = { k ->
+                            store.put(AiProvider.OPENROUTER.secret, k)
+                            if (Prefs.aiModel(context, AiProvider.OPENROUTER.name) == null)
+                                Prefs.setAiModel(context, AiProvider.OPENROUTER.name, com.genesis.extensions.OpenRouterSignIn.FREE_MODEL)
+                            if (chain.isEmpty()) Prefs.setPrimaryProvider(context, AiProvider.OPENROUTER.name)
+                            changed()
+                            if (chain.isEmpty()) "✓ تم. GENESIS يعمل الآن مجاناً عبر OpenRouter." else "✓ تم. أضفتُ OpenRouter المجاني كاحتياط."
+                        },
+                        onFailure = { e ->
+                            "✗ " + ((e as? com.genesis.extensions.ModelException)?.userMessage
+                                ?: (e as? com.genesis.extensions.McpException)?.userMessage ?: e.message ?: "لم يكتمل تسجيل الدخول.")
+                        },
+                    )
+                    signingIn = false
+                }
+            }
+            Text("تسجيل دخول إلى OpenRouter بحساب Google، بلا نسخ أي مفتاح. نماذج مجانية حتى 50 طلباً في اليوم.", color = Calm.Muted, fontSize = 13.sp)
+        }
+        signInResult?.let { Text(it, color = if (it.startsWith("✓")) Calm.Accent else Calm.Danger, fontSize = 13.sp) }
+
+        if (chain.isNotEmpty()) {
+            Text("الأساسي: ${chain.first().label}", color = Calm.Accent, fontSize = 13.sp)
+            if (chain.size > 1) Text("احتياط تلقائي عند انتهاء الحد: ${chain.drop(1).joinToString("، ") { it.label }}", color = Calm.Muted, fontSize = 13.sp)
+        }
+        AiProvider.entries.firstOrNull { store.state(it.secret) == SecretStore.State.UNREADABLE }?.let {
+            Text("مفتاح ${it.label} محفوظ لكن تعذّر فك تشفيره. احذفه وأدخله مرة أخرى.", color = Calm.Danger, fontSize = 13.sp)
+        }
+
+        Text("أو استخدم مفتاحك من أي مزوّد:", color = Calm.Text, fontSize = 14.sp)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AiProvider.entries.forEach { p ->
                 val on = p == chosen
                 Text(
-                    p.label,
+                    p.label + if (p in chain) " ✓" else "",
                     color = if (on) Calm.OnAccent else Calm.Text,
                     fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.clip(RoundedCornerShape(50))
@@ -96,13 +159,8 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             }
         }
         Text(chosen.note, color = Calm.Muted, fontSize = 13.sp)
-        active?.let {
-            if (store.state(it.secret) == SecretStore.State.UNREADABLE)
-                Text("مفتاح ${it.label} محفوظ لكن تعذّر فك تشفيره. احذفه وأدخله مرة أخرى.", color = Calm.Danger, fontSize = 13.sp)
-            else Text("المفعّل الآن: ${it.label} (المفتاح محفوظ ومشفّر)", color = Calm.Accent, fontSize = 13.sp)
-        }
         Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(18.dp)).padding(16.dp)) {
-            if (key.isEmpty()) Text("الصق مفتاح ${chosen.label} هنا", color = Calm.Muted, fontSize = 14.sp)
+            if (key.isEmpty()) Text(if (chosen in chain) "مفتاح ${chosen.label} محفوظ ومشفّر. الصق مفتاحاً جديداً لاستبداله" else "الصق مفتاح ${chosen.label} هنا", color = Calm.Muted, fontSize = 14.sp)
             BasicTextField(
                 value = key, onValueChange = { key = it.trim() }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
@@ -129,15 +187,19 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
                 )
             }
         }
-        if (key.isNotBlank()) Secondary("حفظ المفتاح") {
-            AiProvider.entries.forEach { store.put(it.secret, if (it == chosen) key else null) }
-            key = ""; active = chosen; onChanged()
+        // Saving a key makes it the main AI; keys saved before stay as backups.
+        if (key.isNotBlank()) Secondary("حفظ المفتاح وجعله الأساسي") {
+            store.put(chosen.secret, key)
+            Prefs.setPrimaryProvider(context, chosen.name)
+            key = ""; changed()
         }
-        if (active != null) {
-            val scope = rememberCoroutineScope()
+        if (chosen in chain && chain.first() != chosen) Secondary("اجعل ${chosen.label} الأساسي") {
+            Prefs.setPrimaryProvider(context, chosen.name); changed()
+        }
+        if (chain.isNotEmpty()) {
             var testing by remember { mutableStateOf(false) }
             var result by remember { mutableStateOf<String?>(null) }
-            Secondary(if (testing) "أختبر…" else "اختبار المفتاح") {
+            Secondary(if (testing) "أختبر…" else "اختبار الذكاء الاصطناعي") {
                 if (testing) return@Secondary
                 testing = true; result = null
                 scope.launch {
@@ -151,9 +213,20 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             }
             result?.let { Text(it, color = if (it.startsWith("✓")) Calm.Accent else Calm.Danger, fontSize = 13.sp) }
         }
-        if (active != null) Secondary("حذف المفتاح") {
-            AiProvider.entries.forEach { store.put(it.secret, null) }
-            active = null; onChanged()
+        if (store.has(chosen.secret)) Secondary("حذف مفتاح ${chosen.label}") {
+            store.put(chosen.secret, null)
+            if (Prefs.primaryProvider(context) == chosen.name) Prefs.setPrimaryProvider(context, null)
+            changed()
         }
+
+        var keyless by remember { mutableStateOf(Prefs.keylessFallback(context)) }
+        Secondary(if (keyless) "طوارئ بلا مفتاح (Pollinations): مفعّلة" else "طوارئ بلا مفتاح (Pollinations): معطّلة") {
+            keyless = !keyless; Prefs.setKeylessFallback(context, keyless); changed()
+        }
+        Text(
+            "خدمة مجانية بلا مفتاح ولا حساب، تُستخدم فقط إذا فشل كل ما سبق، وللطلبات القصيرة (الرد التلقائي والتلخيص). " +
+                "أضعف وقد تتوقف أحياناً، ونصوص الطلب تمر عبر خادمها.",
+            color = Calm.Muted, fontSize = 12.sp,
+        )
     }
 }

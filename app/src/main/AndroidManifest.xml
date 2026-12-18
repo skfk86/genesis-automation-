@@ -92,6 +92,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".agent.PrayerAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".agent.ScheduleBootReceiver"
             android:exported="true">
             <intent-filter>

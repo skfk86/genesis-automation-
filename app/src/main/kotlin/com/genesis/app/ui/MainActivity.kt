@@ -73,6 +73,18 @@ internal object Prefs {
     /** The model chosen for an AI provider (by enum name); null = its default. */
     fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
     fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
+    /** The provider the person chose as main; the other saved keys are backups (in [AiProvider] order). */
+    fun primaryProvider(c: Context): String? = p(c).getString("primary_provider", null)
+    fun setPrimaryProvider(c: Context, provider: String?) = p(c).edit().putString("primary_provider", provider).apply()
+    /** Last resort with no key at all: Pollinations' free keyless lane, short requests only. Off by default. */
+    /** The owner's city for prayer times and weather ("name|lat|lng"), saved the first time they name one. */
+    fun homeCity(c: Context): String? = p(c).getString("home_city", null)
+    fun setHomeCity(c: Context, v: String?) = p(c).edit().putString("home_city", v).apply()
+    /** Adhan reminders: the city ("name|lat|lng") they are for, or null when off. */
+    fun prayerAlerts(c: Context): String? = p(c).getString("prayer_alerts", null)
+    fun setPrayerAlerts(c: Context, v: String?) = p(c).edit().putString("prayer_alerts", v).apply()
+    fun keylessFallback(c: Context): Boolean = p(c).getBoolean("keyless_fallback", false)
+    fun setKeylessFallback(c: Context, on: Boolean) = p(c).edit().putBoolean("keyless_fallback", on).apply()
     /** How fast replies are spoken in voice conversation (1.0 = normal). */
     fun voiceRate(c: Context): Float = p(c).getFloat("voice_rate", 1.0f)
     fun setVoiceRate(c: Context, rate: Float) = p(c).edit().putFloat("voice_rate", rate).apply()

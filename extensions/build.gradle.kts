@@ -21,6 +21,8 @@ dependencies {
     api(project(":automation:ui"))
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
+    // Prayer times computed on the phone (MIT, https://github.com/batoulapps/adhan-java): no service, works offline.
+    implementation(libs.adhan)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -19,7 +19,7 @@ sealed interface AgentCommand {
     /** Stops one person's reply agent: "أوقف الرد التلقائي على سناء". */
     @Serializable data class StopAutoReplyFor(val contact: String) : AgentCommand
     /** "رد لها بشكل طبيعي وكأنك أنا": how the running auto-reply should talk from now on. */
-    @Serializable data class AutoReplyStyle(val instruction: String) : AgentCommand
+    @Serializable data class AutoReplyStyle(val instruction: String, val guessed: Boolean = false) : AgentCommand
     /** The same message to a few people (at most [MAX_MANY]), each sent and checked like one send. */
     @Serializable data class SendMany(val contacts: List<String>, val message: String) : AgentCommand
     /** "ماذا فاتني؟": summarise the unread WhatsApp messages from the notifications. */
@@ -68,7 +68,15 @@ object CommandParser {
     private const val SEND_EN = "(?:send|text|message|msg|tell|whatsapp|write)"
     private const val APP_EN = "(?:(?:on|via|in|through|over)\\s+whats\\s?app)"
 
-    private val SEPARATORS = Regex("\\s*[:：،,]\\s*|\\s+(?:بأن|بان|أن|ان|إن|إنه|انه|أنه|قائلا|قائلاً|that|saying)\\s+")
+    private val SEPARATORS = Regex("\\s*[:：،,]\\s*|\\s+(?:بإنو|بانو|بأنو|إنو|انو|أنو|بأن|بان|أن|ان|إن|إنه|انه|أنه|قائلا|قائلاً|that|saying)\\s+")
+
+    /**
+     * True when [c] can run without the AI: understood, and not a guess. A guessed name ("أرسل لأحمد
+     * سأتأخر") or a reply wish that may be a one-off message ("رد عليهو قول ليهو تمام") goes to the
+     * agent loop when there is an AI key, which reads the chat and asks.
+     */
+    fun sure(c: AgentCommand): Boolean = c != AgentCommand.Unknown &&
+        (c as? AgentCommand.SendMessage)?.guessed != true && (c as? AgentCommand.AutoReplyStyle)?.guessed != true
 
     fun parse(raw: String): AgentCommand {
         val text = clean(raw)
@@ -100,7 +108,7 @@ object CommandParser {
     const val MAX_MANY = 5
 
     private fun missed(t: String): AgentCommand? {
-        val ar = Regex("^(?:(?:ماذا|ايش|إيش|وش|شو|ما\\s+الذي|ما\\s+اللي)\\s+فات(?:ني|نى)|(?:ملخص|لخص|لخّص)(?:\\s+لي)?\\s+(?:ال)?رسائل(?:\\s+(?:ال)?جديدة|\\s+(?:غير\\s+المقروءة))?|(?:ال)?رسائل\\s+(?:ال)?جديدة|من\\s+(?:راسلني|كلمني|أرسل\\s+لي))[\\s؟?!.]*$")
+        val ar = Regex("^(?:(?:ماذا|ايش|إيش|وش|شو|شنو|شن|ما\\s+الذي|ما\\s+اللي)\\s+(?:ال)?فات(?:ني|نى)|(?:ملخص|لخص|لخّص)(?:\\s+لي)?\\s+(?:ال)?رسائل(?:\\s+(?:ال)?جديدة|\\s+(?:غير\\s+المقروءة))?|(?:ال)?رسائل\\s+(?:ال)?جديدة|(?:من|منو|مين)\\s+(?:ال)?(?:راسلني|رسل\\s+لي|كلمني|اتصل\\s+بي|أرسل\\s+لي))[\\s؟?!.]*$")
         val en = Regex("^(?:what\\s+did\\s+i\\s+miss|unread(?:\\s+messages)?|summari[sz]e\\s+(?:my\\s+)?(?:new|unread)\\s+messages)[\\s?!.]*$", RegexOption.IGNORE_CASE)
         return if (ar.matches(t) || en.matches(t)) AgentCommand.Missed else null
     }
@@ -122,7 +130,11 @@ object CommandParser {
         val style = Regex("(?:بشكل|بأسلوب|باسلوب|أسلوب|اسلوب|بطريقة|طبيعي|بصفتي|كأنك|كانك|وكأنك|وكانك|بلهجتي|لهجة|بلهجة|رسمي|ودود|مختصر|بدون\\s+رسمية|naturally|as\\s+me|like\\s+me|style|tone|بأني|بإني|باني|بأنو|بانو|بأنه|بانه|قول\\s+ليه|قول\\s+ليها|عرّفه|عرفه|عرّفها|عرفها)", RegexOption.IGNORE_CASE)
         if (!starts.containsMatchIn(t) || !style.containsMatchIn(t)) return null
         if (Regex("(?:لمدة|مدة)\\s").containsMatchIn(t)) return null // "رد على أحمد لمدة ساعة" starts a session
-        return AgentCommand.AutoReplyStyle(t)
+        // "اكتب لسارة بانو الحفلة الساعة 8" is a message to Sara, not a reply style.
+        if (Regex("^$SEND_AR\\s+$TO_AR\\s*\\S+").containsMatchIn(t) && !Regex("^$SEND_AR\\s+(?:ليه|ليها|ليهو|له|لها|ليهم|لهم)(?:\\s|$)").containsMatchIn(t)) return null
+        // Only "what to say" words ("قول ليهو تمام", "بأني جاي") and no style word: maybe a one-off message.
+        val how = Regex("(?:بشكل|بأسلوب|باسلوب|أسلوب|اسلوب|بطريقة|طبيعي|بصفتي|كأنك|كانك|وكأنك|وكانك|بلهجتي|لهجة|بلهجة|رسمي|ودود|مختصر|بدون\\s+رسمية|naturally|as\\s+me|like\\s+me|style|tone)", RegexOption.IGNORE_CASE)
+        return AgentCommand.AutoReplyStyle(t, guessed = !how.containsMatchIn(t))
     }
 
     private fun alias(t: String): AgentCommand? {
@@ -177,6 +189,8 @@ object CommandParser {
             "ساعتين", "ساعتان", "two hours" -> 120
             "نص ساعة", "نص ساعه", "نصف ساعة", "نصف ساعه", "half an hour" -> 30
             "ربع ساعة", "ربع ساعه" -> 15
+            "ساعة ونص", "ساعه ونص", "ساعة ونصف", "ساعه ونصف", "ساعة ونصّ" -> 90
+            "ساعتين ونص", "ساعتين ونصف" -> 150
             else -> {
                 val m = Regex("^(\\d{1,3})\\s*(دقيقة|دقيقه|دقائق|دقايق|د|ساعة|ساعه|ساعات|minutes?|mins?|hours?|hrs?|h|m)$", RegexOption.IGNORE_CASE).find(t) ?: return null
                 val n = m.groupValues[1].toInt()
@@ -231,6 +245,8 @@ object CommandParser {
             val kind = kindOf(word) ?: continue
             val count = (if (idx.first > 0) g[idx.first] else "").let { n -> if (n.isEmpty()) dual(word) else countOf(n) } ?: continue
             val contact = stripApp(g[idx.third]).trim()
+            // "ابعت لي آخر صورة": «لي» is "to me", not a person called «ي».
+            if (contact.length < 2) return AgentCommand.Unknown
             if (contact.isEmpty() || contact.split(' ').size > 4 || count !in 1..MAX_MEDIA) return if (count > MAX_MEDIA) AgentCommand.Unknown else null
             return AgentCommand.SendMedia(contact, kind, count, cap)
         }
@@ -299,7 +315,12 @@ object CommandParser {
         rest = rest.removePrefix("رسالة ").removePrefix("رساله ").trim()
         val toMatch = Regex("^$TO_AR\\s*(.+)$").find(rest) ?: return null
         rest = toMatch.groupValues[1].trim()
-        // "لـ" and "ل" stick to the name; "لل" means the name itself starts with "ل" (لليلى -> ليلى).
+        // "لـ" and "ل" stick to the name; "لل" means the name itself starts with "ل" (لليلى -> ليلى),
+        // or ل + «ال» with the alef dropped (للمدير -> المدير): common titles and relatives are known.
+        if (toMatch.value.startsWith("لل")) {
+            val word = rest.split(Regex("[\\s:：،,]"), limit = 2).first()
+            if ("ا$word" in DEFINITE) rest = "ا$rest"
+        }
         return splitContactAndMessage(stripApp(rest))
     }
 
@@ -307,6 +328,13 @@ object CommandParser {
         val m = Regex("^$SEND_EN\\s+(?:a\\s+)?(?:message\\s+|msg\\s+|text\\s+)?(?:to\\s+)?(.+)$", RegexOption.IGNORE_CASE).find(t) ?: return null
         return splitContactAndMessage(stripApp(m.groupValues[1]))
     }
+
+    /** Words written «لل…» after «ل» that mean «ال…» (للمدير = to the manager). */
+    private val DEFINITE = setOf(
+        "المدير", "المديرة", "الوالد", "الوالدة", "الوالدين", "الحاج", "الحاجة", "الحاجه", "الأستاذ", "الاستاذ", "الأستاذة", "الاستاذة",
+        "الدكتور", "الدكتورة", "الشيخ", "الخال", "الخالة", "العم", "العمة", "المعلم", "المعلمة", "السواق", "الجماعة", "الجماعه",
+        "القروب", "المجموعة", "الشغل", "البيت", "الأسرة", "الاسرة", "العيلة", "الأولاد", "الاولاد", "البنات", "الزول", "الريس", "الرئيس",
+    )
 
     private fun splitContactAndMessage(s: String): AgentCommand? {
         many(s)?.let { return it }
@@ -316,7 +344,11 @@ object CommandParser {
         val contact = stripApp(s.substring(0, sep.range.first)).trim()
         val message = s.substring(sep.range.last + 1).trim()
         if (contact.isEmpty() || message.isEmpty() || contact.split(' ').size > 4) return null
-        return AgentCommand.SendMessage(contact, message)
+        // "لأبوي وأمي" may be two people, or one name that starts with «و» ("أحمد وداعة"). Only the
+        // contacts can tell, so it is a guess: the AI (which sees the contacts) splits it or asks.
+        // «ود» alone is part of a Sudanese name ("عثمان ود الزين").
+        val twoPeople = Regex("\\s+و(?!د(?:\\s|$))\\S").containsMatchIn(contact)
+        return AgentCommand.SendMessage(contact, message, guessed = twoPeople)
     }
 
     /** "أحمد، محمد و سارة: الاجتماع الساعة 5": names before a colon, split on commas or a spaced «و». */

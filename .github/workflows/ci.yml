@@ -35,6 +35,10 @@ jobs:
       - name: Engine unit tests
         run: ./gradlew test -Pgenesis.requireAndroid=true --stacktrace
 
+      - name: Command test summary
+        if: always()
+        run: cat automation/ui/build/reports/command-eval.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
       # A stable signing key (repository secrets) lets each new APK install over the previous one,
       # keeping the accessibility permission. Without the secrets, the runner's debug key is used.
       - name: Prepare signing key
