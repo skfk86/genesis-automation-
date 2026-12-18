@@ -32,8 +32,8 @@ class MainActivity : ComponentActivity() {
         askForNotificationsOnce()
         setContent {
             CalmTheme {
-                val rtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-                CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                // Every word in the app is Arabic, so it reads right-to-left even on a phone set to English.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(Modifier.fillMaxSize().background(Calm.Bg).safeDrawingPadding()) { AppRoot() }
                 }
             }

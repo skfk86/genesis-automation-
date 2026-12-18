@@ -113,6 +113,8 @@ def main():
     adb("wait-for-device")
     sh("input keyevent KEYCODE_WAKEUP")
     sh("wm dismiss-keyguard")
+    # The "viewing full screen" hint is an invisible window that swallows taps on emulators.
+    sh("settings put secure immersive_mode_confirmations confirmed")
     sh("settings put global window_animation_scale 0")
     sh("settings put global transition_animation_scale 0")
     sh(f"pm clear {PKG}")
@@ -150,7 +152,8 @@ def main():
             time.sleep(1.5)
         if find("أبقِني جاهزاً") is not None:
             break
-        print("[screens] retry next, focus:", sh("dumpsys window | grep -m1 mCurrentFocus").strip())
+        print("[screens] retry next, found:", node is not None, "focus:", sh("dumpsys window | grep -m1 mCurrentFocus").strip())
+        sh("input keyevent KEYCODE_BACK") if "Immersive" in sh("dumpsys window | grep -m1 mCurrentFocus") else None
         launch()
         time.sleep(3)
     else:
