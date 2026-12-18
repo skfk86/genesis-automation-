@@ -194,3 +194,56 @@ private fun Chevron(open: Boolean) {
 }
 
 internal fun arabic(n: Long): String = n.toString().map { c -> if (c in '0'..'9') '٠' + (c - '0') else c }.joinToString("")
+
+/**
+ * The agent's plan as a live checklist (like Manus): what it will do, what it is doing now and
+ * what is done. The model writes it with update_plan and ticks steps as they finish.
+ */
+@Composable
+internal fun PlanCard(item: ChatItem) {
+    val steps = item.plan.toList()
+    if (steps.isEmpty()) return
+    val working = item.status == Status.WORKING || item.status == Status.THINKING
+    val done = steps.count { it.state == com.genesis.extensions.PlanState.DONE }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Calm.Surface)
+            .border(1.dp, Calm.Accent.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .semantics { contentDescription = "الخطة: ${arabic(done.toLong())} من ${arabic(steps.size.toLong())} خطوات تمت" },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("الخطة", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            Text("${arabic(done.toLong())}/${arabic(steps.size.toLong())}", color = Calm.Muted, fontSize = 12.sp)
+        }
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Calm.Border)) {
+            Box(Modifier.fillMaxWidth(done.toFloat() / steps.size).fillMaxHeight().background(Calm.Accent))
+        }
+        steps.forEach { s ->
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 3.dp).size(15.dp), contentAlignment = Alignment.Center) {
+                    when (s.state) {
+                        com.genesis.extensions.PlanState.DONE -> Box(Modifier.size(15.dp).background(Calm.Accent, CircleShape), contentAlignment = Alignment.Center) {
+                            Text("✓", color = Calm.OnAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        com.genesis.extensions.PlanState.DOING -> if (working) Spinner(13.dp)
+                            else Box(Modifier.size(9.dp).background(Calm.Amber, CircleShape))
+                        com.genesis.extensions.PlanState.TODO -> Box(Modifier.size(11.dp).border(1.5.dp, Calm.Muted.copy(alpha = 0.6f), CircleShape))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    s.text,
+                    color = when (s.state) {
+                        com.genesis.extensions.PlanState.DONE -> Calm.Muted
+                        com.genesis.extensions.PlanState.DOING -> Calm.Text
+                        com.genesis.extensions.PlanState.TODO -> Calm.Muted.copy(alpha = 0.85f)
+                    },
+                    fontSize = 13.sp, lineHeight = 20.sp,
+                    fontWeight = if (s.state == com.genesis.extensions.PlanState.DOING) FontWeight.Medium else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}

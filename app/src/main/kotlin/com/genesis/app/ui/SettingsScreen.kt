@@ -405,6 +405,16 @@ private fun AgentPage() {
         )
     }
     Card {
+        Text("رؤية الشاشة بالصورة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        var vision by remember { mutableStateOf(Prefs.screenVision(context)) }
+        Segmented(listOf("نص فقط", "صورة + نص"), if (vision) 1 else 0) { i -> vision = i == 1; Prefs.setScreenVision(context, vision) }
+        Text(
+            if (vision) "مع النماذج التي ترى الصور (Gemini وClaude وبعض نماذج OpenRouter) أرسل صورة صغيرة للتطبيق الذي أشغّله مع كل خطوة، فيفهم الأزرار والأيقونات أدق. الصورة تذهب لمزوّد الذكاء الذي اخترته فقط، ولا تشمل غطاء GENESIS. تحتاج أندرويد 14 أو أحدث."
+            else "يقرأ الوكيل عناصر الشاشة كنص فقط، ولا تُرسل أي صورة.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
         Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         var workView by remember { mutableStateOf(Prefs.workView(context)) }
         Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->

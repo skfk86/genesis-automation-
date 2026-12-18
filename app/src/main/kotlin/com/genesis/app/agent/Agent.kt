@@ -87,6 +87,8 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     var status by mutableStateOf(status)
     var progress by mutableStateOf(0f)
     val steps = mutableStateListOf<StepLine>()
+    /** The agent's checklist for this request ("الخطة"), updated live as steps finish. */
+    val plan = mutableStateListOf<com.genesis.extensions.PlanStep>()
     /** Offer a shortcut to the setup screen (for example when the accessibility service is off). */
     var offerSetup by mutableStateOf(false)
     /** Offer Android's "photos and videos" permission; after it is allowed, [retry] is sent again. */
@@ -1229,8 +1231,10 @@ class Agent(private val appContext: Context) {
                     AiProvider.GROQ -> OpenAiCompatChat(p.endpoint!!, key, name, p.label,
                         extra = if (name.startsWith("openai/gpt-oss")) buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) }
                             else buildJsonObject { },
-                        fallbackModels = com.genesis.extensions.ModelErrors.groqFallbacks(name))
-                    else -> OpenAiCompatChat(p.endpoint!!, key, name, p.label)
+                        fallbackModels = com.genesis.extensions.ModelErrors.groqFallbacks(name),
+                        vision = com.genesis.extensions.VisionModels.supports(name))
+                    else -> OpenAiCompatChat(p.endpoint!!, key, name, p.label,
+                        vision = com.genesis.extensions.VisionModels.supports(name))
                 }
             }
         }
@@ -1310,6 +1314,8 @@ class Agent(private val appContext: Context) {
                 ToolResult((if (out.ok) "DONE: " else "FAILED: ") + out.text, isError = !out.ok)
             }
         }
+        // Whose checklist the reply shows: the main loop's (default) or the phone operator's.
+        var operatorPlan = false
         val screen = Prefs.screenControl(appContext)
         val operateSpec = com.genesis.extensions.PhoneAgent.OPERATE_TOOL.let { if (screen == "ask") it.copy(needsApproval = true) else it }
         val operate = BoundTool(operateSpec) operate@{ args ->
@@ -1329,6 +1335,12 @@ class Agent(private val appContext: Context) {
                     main.post { reply.steps += StepLine(text, StepKind.THOUGHT).apply { state = StepState.DONE } }
                 }
                 override fun stopped(): Boolean = stopRequested
+                override fun plan(steps: List<com.genesis.extensions.PlanStep>) {
+                    reply.trace.add("operator-plan", com.genesis.extensions.Plan.render(steps).replace("\n", " | "))
+                    // The main loop's checklist stays on top; the operator's shows when there is none.
+                    main.post { if (reply.plan.isEmpty() || operatorPlan) { operatorPlan = true; reply.plan.clear(); reply.plan.addAll(steps) } }
+                }
+                override fun trace(tag: String, text: String) = reply.trace.add("operator-$tag", text)
             }
             val saved = com.genesis.extensions.Routines.match(goal, RoutineStore.all(appContext))
             var r = saved?.let { routine ->
@@ -1369,6 +1381,9 @@ class Agent(private val appContext: Context) {
             }
             override fun stopped(): Boolean = stopRequested
             override fun onTrace(tag: String, text: String) = reply.trace.add(tag, text)
+            override fun onPlan(steps: List<com.genesis.extensions.PlanStep>) {
+                main.post { operatorPlan = false; reply.plan.clear(); reply.plan.addAll(steps) }
+            }
 
             override suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean {
                 val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(2_000) }
