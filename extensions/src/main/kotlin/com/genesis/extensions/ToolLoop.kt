@@ -25,6 +25,8 @@ interface LoopListener {
     fun stopped(): Boolean = false
     /** One line for the task history's details (what the model asked for, what each tool answered). */
     fun onTrace(tag: String, text: String) {}
+    /** The model wrote or updated its plan (shown as a checklist above the steps). */
+    fun onPlan(steps: List<PlanStep>) {}
 }
 
 class LoopResult(val text: String, val steps: Int, val toolsUsed: List<String>, val stopped: Boolean = false)
@@ -41,6 +43,8 @@ class ToolLoop(
     /** With more tools than this, the model first picks the few that fit (cheaper and better for weak models). */
     private val routeAbove: Int = 16,
     private val maxRouted: Int = 10,
+    /** Offer the model [Plan.TOOL] so it shows its plan as a checklist (Manus-style). */
+    private val showPlan: Boolean = true,
 ) {
 
     suspend fun run(
@@ -52,6 +56,8 @@ class ToolLoop(
         val chosen = if (all.size > routeAbove) route(request, all, listener) else all
         listener.onTrace("tools", "${chosen.size} of ${all.size}: " + chosen.joinToString(", ") { it.spec.name })
         val byName = chosen.associateBy { it.spec.name }
+        // The plan tool is the loop's own: shown to the person, never counted as a step.
+        val offered = chosen.map { it.spec } + if (showPlan && Plan.TOOL !in byName) listOf(Plan.SPEC) else emptyList()
         val system = systemPrompt(skills, extraContext)
         val history = mutableListOf<Msg>()
         for ((u, a) in previous.takeLast(MAX_PREVIOUS)) {
@@ -61,10 +67,14 @@ class ToolLoop(
         history += Msg.User(request)
         val used = mutableListOf<String>()
         var steps = 0
-        while (steps < maxSteps) {
+        var turns = 0
+        var planCalls = 0
+        // Plan-only turns do not count as steps, so turns are capped too (a model that only plans must still stop).
+        while (steps < maxSteps && turns < maxSteps + MAX_PLAN_TURNS) {
+            turns++
             if (listener.stopped()) return LoopResult("أوقفتُ المهمة.", steps, used, stopped = true)
             compact(history)
-            val turn = model.turn(system, history, chosen.map { it.spec })
+            val turn = model.turn(system, history, offered)
             listener.onTrace("model", (if (turn.text.isNotBlank()) "«${turn.text.trim()}» " else "") +
                 turn.calls.joinToString(" ; ") { "${it.name}(${it.args})" }.ifEmpty { "(final answer)" })
             if (turn.calls.isEmpty()) return LoopResult(turn.text.ifBlank { "تم." }, steps, used)
@@ -72,6 +82,22 @@ class ToolLoop(
             history += Msg.Assistant(turn.text, turn.calls)
             val results = mutableListOf<Pair<ToolCall, ToolResult>>()
             for (call in turn.calls) {
+                if (call.name == Plan.TOOL && Plan.TOOL !in byName) {
+                    val plan = Plan.parse(call.args["plan"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    planCalls++
+                    val ok = plan.isNotEmpty() && planCalls <= MAX_PLAN_CALLS
+                    if (ok) {
+                        listener.onPlan(plan)
+                        listener.onTrace("plan", Plan.render(plan).replace("\n", " | "))
+                    }
+                    results += call to ToolResult(
+                        when {
+                            plan.isEmpty() -> "The plan was empty: write one step per line."
+                            !ok -> "Enough plan updates: finish the task and answer."
+                            else -> "Plan shown to the user. Continue with the next step."
+                        }, isError = !ok)
+                    continue
+                }
                 steps++
                 val tool = byName[call.name]
                 if (tool == null) {
@@ -179,6 +205,8 @@ class ToolLoop(
         const val BUILT_IN = "GENESIS"
         const val OLD_RESULT = 1_500
         const val MAX_PREVIOUS = 6
+        const val MAX_PLAN_CALLS = 12
+        const val MAX_PLAN_TURNS = 4
 
         val PLANNER = """
             أنت GENESIS في «وضع الخطة». لا تنفّذ شيئاً الآن.
@@ -242,6 +270,10 @@ class ToolLoop(
                 - Times in Arabic: "7:03 مساءً" or "7:03 صباحاً", never two markers like "م. ص".
                 - Format answers with simple Markdown (short headings, **bold**, "-" lists). Write links as [title](url).
                 - Your final answer says what you did and what you found, with links when the tools gave them.
+                - The plan: when the request needs two or more actions, call ${Plan.TOOL} first with 2 to 6 short steps in
+                  the user's language, together with your first action. Each time a step finishes, call it again with ✓
+                  before the finished steps and → before the current one, and once more before your final answer so it shows
+                  what was really done (leave a step unmarked if you did not do it). Skip the plan for one action or a question.
             """.trimIndent())
             if (skills.isNotEmpty()) {
                 appendLine()

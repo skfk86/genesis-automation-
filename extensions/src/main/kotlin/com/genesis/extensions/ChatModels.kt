@@ -22,7 +22,12 @@ data class ToolCall(val id: String, val name: String, val args: JsonObject)
 
 /** The conversation the loop keeps with the model, in a provider-neutral form. */
 sealed class Msg {
-    data class User(val text: String) : Msg()
+    /** [image] is a JPEG (a screenshot), sent only to models that can see ([ToolChatModel.vision]). */
+    class User(val text: String, val image: ByteArray? = null) : Msg() {
+        override fun equals(other: Any?) = other is User && other.text == text && other.image.contentEquals(image)
+        override fun hashCode() = text.hashCode() * 31 + (image?.contentHashCode() ?: 0)
+        override fun toString() = "User(text=$text${image?.let { ", image=${it.size} bytes" } ?: ""})"
+    }
     data class Assistant(val text: String, val calls: List<ToolCall>) : Msg()
     data class Results(val results: List<Pair<ToolCall, ToolResult>>) : Msg()
 }
@@ -35,6 +40,8 @@ class ModelException(val userMessage: String, val code: String? = null, cause: T
 /** A model that can call tools. The AI is replaceable: each provider only translates the messages. */
 interface ToolChatModel {
     val label: String
+    /** True when the model reads images: the phone operator then sends a screenshot with each screen. */
+    val vision: Boolean get() = false
     suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int = 1_500): ModelTurn
 }
 
@@ -110,6 +117,7 @@ class OpenAiCompatChat(
     private val extra: JsonObject = JsonObject(emptyMap()),
     /** Models of the same provider tried in turn when [model] is over its rate limit. */
     private val fallbackModels: List<String> = emptyList(),
+    override val vision: Boolean = false,
 ) : ToolChatModel {
 
     override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
@@ -129,7 +137,8 @@ class OpenAiCompatChat(
     private suspend fun turnWith(m: String, system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
         // Reasoning fields are for gpt-oss only; other models reject them.
         val fields = if (m == model || m.startsWith("openai/gpt-oss")) extra else JsonObject(emptyMap())
-        val body = requestBody(m, system, history, tools, maxTokens, fields)
+        // Fallback models of the same provider may not read images: only the chosen one gets them.
+        val body = requestBody(m, system, history, tools, maxTokens, fields, vision = vision && m == model)
         val auth = mapOf("Authorization" to "Bearer $apiKey")
         var (code, text) = post(http, endpoint, auth, body, label)
         // Groq answers 400 tool_use_failed when the model wrote a broken tool call: one retry.
@@ -148,12 +157,25 @@ class OpenAiCompatChat(
     }
 
     companion object {
-        fun requestBody(model: String, system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int, extra: JsonObject = JsonObject(emptyMap())): String = buildJsonObject {
+        fun requestBody(
+            model: String, system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int,
+            extra: JsonObject = JsonObject(emptyMap()), vision: Boolean = false,
+        ): String = buildJsonObject {
             put("model", model)
             putJsonArray("messages") {
                 addJsonObject { put("role", "system"); put("content", system) }
                 for (m in history) when (m) {
-                    is Msg.User -> addJsonObject { put("role", "user"); put("content", m.text) }
+                    is Msg.User -> addJsonObject {
+                        put("role", "user")
+                        val img = m.image
+                        if (vision && img != null) putJsonArray("content") {
+                            addJsonObject { put("type", "text"); put("text", m.text) }
+                            addJsonObject {
+                                put("type", "image_url")
+                                putJsonObject("image_url") { put("url", "data:image/jpeg;base64," + java.util.Base64.getEncoder().encodeToString(img)) }
+                            }
+                        } else put("content", m.text)
+                    }
                     is Msg.Assistant -> addJsonObject {
                         put("role", "assistant")
                         put("content", m.text)
@@ -218,6 +240,7 @@ class AnthropicChat(
     private val http: HttpTransport = UrlConnectionTransport(),
 ) : ToolChatModel {
     override val label = "Claude"
+    override val vision = true
 
     override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
         val (code, text) = post(http, ENDPOINT, mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01"),
@@ -238,7 +261,20 @@ class AnthropicChat(
             }
             putJsonArray("messages") {
                 for (m in history) when (m) {
-                    is Msg.User -> addJsonObject { put("role", "user"); put("content", m.text) }
+                    is Msg.User -> addJsonObject {
+                        put("role", "user")
+                        val img = m.image
+                        if (img != null) putJsonArray("content") {
+                            addJsonObject {
+                                put("type", "image")
+                                putJsonObject("source") {
+                                    put("type", "base64"); put("media_type", "image/jpeg")
+                                    put("data", java.util.Base64.getEncoder().encodeToString(img))
+                                }
+                            }
+                            addJsonObject { put("type", "text"); put("text", m.text) }
+                        } else put("content", m.text)
+                    }
                     is Msg.Assistant -> addJsonObject {
                         put("role", "assistant")
                         put("content", buildJsonArray {
@@ -277,4 +313,19 @@ class AnthropicChat(
             return ModelTurn(text.toString().trim(), calls)
         }
     }
+}
+
+/**
+ * Which models read images, by name: Gemini, Claude, GPT-4o/4.1/5, Llama 4, Qwen-VL, Pixtral, and any
+ * name that says vision or "-vl". Unknown models count as text-only, so they never get an image they
+ * would refuse.
+ */
+object VisionModels {
+    private val SEES = Regex(
+        "gemini|claude|gpt-4o|gpt-4\\.1|gpt-5|o4-mini|llama-4|llama4|vision|[-_/.]vl\\b|-vl-|qwen2\\.5-vl|qwen-vl|qwen3-vl|pixtral|mistral-small-3|gemma-3|kimi-vl|glm-4\\.\\dv|internvl|molmo",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TEXT_ONLY = Regex("gpt-oss|deepseek|-coder|embed|whisper|tts", RegexOption.IGNORE_CASE)
+
+    fun supports(model: String): Boolean = SEES.containsMatchIn(model) && !TEXT_ONLY.containsMatchIn(model)
 }

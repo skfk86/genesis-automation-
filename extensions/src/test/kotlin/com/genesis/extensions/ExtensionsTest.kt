@@ -141,7 +141,7 @@ class ExtensionsTest {
             override suspend fun approve(tool: ToolSpec, args: JsonObject) = true
         })
         assertEquals(emptyList(), model.seenTools[0])
-        assertEquals(setOf("phone", "gh__t7", "gh__t9"), model.seenTools[1].toSet())
+        assertEquals(setOf("phone", "gh__t7", "gh__t9", Plan.TOOL), model.seenTools[1].toSet())
     }
 
     @Test fun skillsAreListedAndLoadedOnDemand() = runTest {
