@@ -217,8 +217,11 @@ object WhatsAppRecipes {
     }
 }
 
-/** A file to hand to an app with Android's share: content [uri], its [mime] type, optional chat and caption. */
-data class ShareSpec(val uri: String, val mime: String, val label: String, val caption: String? = null, val jid: String? = null)
+/**
+ * Files to hand to an app with Android's share: content [uri] (and [more] for several, sent together),
+ * their [mime] type, optional chat and caption.
+ */
+data class ShareSpec(val uri: String, val mime: String, val label: String, val caption: String? = null, val jid: String? = null, val more: List<String> = emptyList())
 
 /** After sending from the preview, WhatsApp returns to the conversation: its message box shows again. */
 class BackInChatProof(private val p: ChatProfile) : EffectProof {

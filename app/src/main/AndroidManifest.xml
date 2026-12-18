@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- "أرسل آخر صورة لأحمد" (0.27): read-only access to the newest photos, screenshots and videos.
+         Asked only when such a command is given; nothing is uploaded, only shared to the chat the owner names. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Scheduled commands tell the person when they wait for an unlock or a "yes", and how they ended. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

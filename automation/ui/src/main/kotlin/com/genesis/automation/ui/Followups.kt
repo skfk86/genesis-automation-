@@ -39,6 +39,7 @@ object Followups {
             is AgentCommand.ReadChat -> who(c.contact)?.let { c.copy(contact = it) }
             is AgentCommand.AutoReply -> who(c.contact)?.let { c.copy(contact = it) }
             is AgentCommand.SuggestReplies -> who(c.contact)?.let { c.copy(contact = it) }
+            is AgentCommand.SendMedia -> who(c.contact)?.let { c.copy(contact = it) }
             else -> c
         }
     }

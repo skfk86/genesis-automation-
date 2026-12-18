@@ -263,15 +263,9 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return OpResult(gestureSwipe(x, y1, x, y2, 350), "swipe gesture")
     }
 
-    /** Android's share to [pkg] with one file (and, for WhatsApp, the chat's number as "jid"). */
+    /** Android's share to [pkg] with the file(s) (and, for WhatsApp, the chat's number as "jid"). */
     private fun share(pkg: String, s: com.genesis.automation.ui.ShareSpec): OpResult {
-        val uri = android.net.Uri.parse(s.uri)
-        val intent = Intent(Intent.ACTION_SEND).setPackage(pkg).setType(s.mime)
-            .putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        s.jid?.let { intent.putExtra("jid", it) }
-        s.caption?.takeIf { it.isNotBlank() }?.let { intent.putExtra(Intent.EXTRA_TEXT, it) }
-        runCatching { grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val intent = com.genesis.app.agent.MediaFiles.shareIntent(this, pkg, s)
         return runCatching { startActivity(intent); OpResult(true, "shared") }
             .getOrElse { OpResult(false, it.message ?: "share failed") }
     }

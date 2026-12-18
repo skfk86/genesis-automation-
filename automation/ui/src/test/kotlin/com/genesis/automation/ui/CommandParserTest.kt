@@ -116,4 +116,34 @@ class CommandParserTest {
         assertEquals(AgentCommand.ReadChat("ميتا"), CommandParser.parse("شوف لي اخر رسائل ميتا"))
         assertEquals(AgentCommand.ReadChat("أحمد"), CommandParser.parse("خش لي محادثة أحمد"))
     }
+
+    private fun media(c: String, k: MediaKind, n: Int = 1, cap: String? = null) = AgentCommand.SendMedia(c, k, n, cap)
+
+    @Test
+    fun sendLatestMedia() {
+        assertEquals(media("أحمد", MediaKind.PHOTO), CommandParser.parse("أرسل آخر صورة لأحمد"))
+        assertEquals(media("أحمد", MediaKind.PHOTO, 3, "من الرحلة"), CommandParser.parse("ابعث لأحمد آخر 3 صور: من الرحلة"))
+        assertEquals(media("أمي", MediaKind.PHOTO, 2), CommandParser.parse("ارسل اخر صورتين لأمي في واتساب"))
+        assertEquals(media("أحمد علي", MediaKind.SCREENSHOT), CommandParser.parse("أرسل آخر لقطة شاشة إلى أحمد علي"))
+        assertEquals(media("سارة", MediaKind.SCREENSHOT), CommandParser.parse("أرسل لقطة الشاشة لسارة"))
+        assertEquals(media("سارة", MediaKind.VIDEO, 2), CommandParser.parse("ابعت لسارة آخر ٢ فيديو"))
+        assertEquals(media("خالد", MediaKind.PHOTO, 3), CommandParser.parse("أرسل آخر ثلاث صور التقطتها لخالد"))
+        assertEquals(media("Ahmed", MediaKind.PHOTO, 2), CommandParser.parse("send the last 2 photos to Ahmed"))
+        assertEquals(media("Sara", MediaKind.SCREENSHOT, 1, "look"), CommandParser.parse("send my latest screenshot to Sara on WhatsApp: look"))
+        assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل آخر 40 صورة لأحمد"))
+    }
+
+    @Test
+    fun messageAboutAPictureStaysAMessage() {
+        assertEquals(send("أحمد", "الصورة حلوة"), CommandParser.parse("أرسل لأحمد: الصورة حلوة"))
+        assertEquals(send("أحمد", "آخر صورة وصلت"), CommandParser.parse("أرسل لأحمد: آخر صورة وصلت"))
+    }
+
+    @Test
+    fun mediaToLastPerson() {
+        val c = CommandParser.parse("أرسل آخر صورة لها")
+        assertEquals(media("ها", MediaKind.PHOTO), c)
+        assertEquals(media("سارة", MediaKind.PHOTO), Followups.resolve(c, "سارة", null))
+        assertTrue(AgentGuard.needsApprovalFromLoop(c))
+    }
 }

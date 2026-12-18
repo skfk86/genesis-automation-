@@ -30,10 +30,19 @@ sealed interface AgentCommand {
     @Serializable data class SaveAlias(val short: String, val full: String) : AgentCommand
     /** "رد على إيميل أحمد: …": reply in Gmail to the email from [from] that is in the notifications. */
     @Serializable data class ReplyEmail(val from: String, val message: String) : AgentCommand
+    /**
+     * "أرسل آخر 3 صور لأحمد: من الرحلة": the newest [count] pictures, screenshots or videos on the
+     * phone, shared to [contact]'s WhatsApp chat with an optional [caption].
+     */
+    @Serializable data class SendMedia(val contact: String, val kind: MediaKind, val count: Int = 1, val caption: String? = null) : AgentCommand
     /** Not a WhatsApp action (a greeting, a question): just answer with [reply]. */
     @Serializable data class Chat(val reply: String) : AgentCommand
     @Serializable data object Unknown : AgentCommand
 }
+
+/** Which of the phone's newest files [AgentCommand.SendMedia] means. */
+@Serializable
+enum class MediaKind { PHOTO, SCREENSHOT, VIDEO }
 
 /**
  * Understands common WhatsApp commands in Arabic and English without any AI model, so the agent
@@ -67,6 +76,7 @@ object CommandParser {
         replyStyle(text)?.let { return it }
         autoReply(text)?.let { return it }
         readChat(text)?.let { return it }
+        sendMedia(text)?.let { return it }
         sendArabic(text)?.let { return it }
         sendEnglish(text)?.let { return it }
         return AgentCommand.Unknown
@@ -176,6 +186,84 @@ object CommandParser {
         val m = ar.find(t) ?: en.find(t) ?: return null
         val contact = stripApp(m.groupValues[1]).trim()
         return if (contact.isNotEmpty()) AgentCommand.ReadChat(contact) else null
+    }
+
+    const val MAX_MEDIA = 10
+
+    // The media word, with its kind; a dual ("صورتين") means two.
+    private const val MEDIA_AR = "(لقطات\\s+(?:ال)?شاشة|لقطات\\s+(?:ال)?شاشه|لقطة\\s+(?:ال)?شاشة|لقطه\\s+(?:ال)?شاشه|لقطة\\s+(?:ال)?شاشه|لقطه\\s+(?:ال)?شاشة|لقطتين|سكرين\\s*شوت|سكرينات|سكرين|صورة\\s+(?:ال)?شاشة|صوره\\s+(?:ال)?شاشه|صورتين|صورة|صوره|صور|فيديوهين|فيديوهات|فيديو|مقطعين|مقاطع|مقطع)"
+    private const val COUNT_AR = "(\\d{1,2}|[٠-٩]{1,2}|اثنين|اثنتين|إثنين|تنين|ثلاث|ثلاثة|ثلاثه|تلات|تلاتة|أربع|اربع|أربعة|اربعة|خمس|خمسة|خمسه|ست|ستة|سبع|سبعة|ثمان|ثماني|ثمانية|تسع|تسعة|عشر|عشرة)"
+    private const val LAST_AR = "(?:آخر|اخر|أخر|أحدث|احدث)"
+    private const val MEDIA_EN = "(screenshots?|photos?|pictures?|pics?|images?|videos?|clips?)"
+
+    /**
+     * "أرسل آخر صورة لأحمد", "ابعث لأحمد آخر 3 صور: من الرحلة", "أرسل آخر لقطة شاشة لأمي",
+     * "send the last 2 photos to Ahmed". Always needs «آخر» (or a screenshot word), so a plain
+     * message that mentions a picture ("أرسل لأحمد: الصورة حلوة") stays a message.
+     */
+    private fun sendMedia(t: String): AgentCommand? {
+        val caption = Regex("\\s*[:：]\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+        val c = caption.find(t)
+        val head = if (c != null) t.substring(0, c.range.first).trim() else t
+        val cap = c?.groupValues?.get(1)?.trim()?.ifBlank { null }
+        val media = "(?:$LAST_AR\\s+)(?:$COUNT_AR\\s+)?$MEDIA_AR(?:\\s+(?:لي|عندي|في\\s+(?:ال)?(?:جوال|هاتف|تلفون|موبايل|معرض|استوديو)|من\\s+(?:ال)?(?:جوال|هاتف|تلفون|موبايل|معرض|استوديو)|التقطتها|التقطتهم|التقطها|صورتها|صورتهم|اللي\\s+\\S+|التي\\s+\\S+|الي\\s+\\S+))*"
+        val shot = "(?:$LAST_AR\\s+)?(لقطة\\s+(?:ال)?شاشة|لقطه\\s+(?:ال)?شاشه|سكرين\\s*شوت|صورة\\s+(?:ال)?شاشة|صوره\\s+(?:ال)?شاشه)"
+        val verb = "^$SEND_AR(?:\\s+لي)?\\s+"
+        val forms = listOf(
+            // verb + media + to + name
+            Regex("$verb$media\\s+$TO_AR\\s*(.+)$") to Triple(1, 2, 3),
+            // verb + to + name + media
+            Regex("$verb$TO_AR\\s*(.+?)\\s+$media$") to Triple(2, 3, 1),
+            // a screenshot without «آخر»: "أرسل لقطة الشاشة لأحمد"
+            Regex("$verb$shot\\s+$TO_AR\\s*(.+)$") to Triple(0, 1, 2),
+            Regex("$verb$TO_AR\\s*(.+?)\\s+$shot$") to Triple(0, 2, 1),
+        )
+        for ((re, idx) in forms) {
+            val m = re.find(head) ?: continue
+            val g = m.groupValues
+            val word = g[idx.second]
+            val kind = kindOf(word) ?: continue
+            val count = (if (idx.first > 0) g[idx.first] else "").let { n -> if (n.isEmpty()) dual(word) else countOf(n) } ?: continue
+            val contact = stripApp(g[idx.third]).trim()
+            if (contact.isEmpty() || contact.split(' ').size > 4 || count !in 1..MAX_MEDIA) return if (count > MAX_MEDIA) AgentCommand.Unknown else null
+            return AgentCommand.SendMedia(contact, kind, count, cap)
+        }
+        val en = Regex("^(?:send|share|forward)\\s+(?:me\\s+)?(?:the\\s+|my\\s+)?(?:last|latest|newest|most\\s+recent)\\s+(?:(\\d{1,2})\\s+)?$MEDIA_EN\\s+to\\s+(.+?)(?:\\s+(?:on|via)\\s+whats\\s?app)?$", RegexOption.IGNORE_CASE).find(head)
+            ?: return null
+        val n = en.groupValues[1].toIntOrNull() ?: 1
+        val w = en.groupValues[2].lowercase()
+        val kind = when { w.startsWith("screen") -> MediaKind.SCREENSHOT; w.startsWith("video") || w.startsWith("clip") -> MediaKind.VIDEO; else -> MediaKind.PHOTO }
+        val who = en.groupValues[3].trim()
+        if (who.isEmpty() || who.split(' ').size > 4) return null
+        if (n !in 1..MAX_MEDIA) return AgentCommand.Unknown
+        return AgentCommand.SendMedia(who, kind, n, cap)
+    }
+
+    private fun kindOf(w: String): MediaKind? = when {
+        w.contains("شاش") || w.startsWith("سكرين") || w == "لقطتين" -> MediaKind.SCREENSHOT
+        w.startsWith("صور") -> MediaKind.PHOTO
+        w.startsWith("فيديو") || w.startsWith("مقط") || w == "مقاطع" -> MediaKind.VIDEO
+        else -> null
+    }
+
+    /** No number written: a dual ("صورتين") is two, anything else one. */
+    private fun dual(w: String): Int = if (w in setOf("صورتين", "لقطتين", "فيديوهين", "مقطعين")) 2 else 1
+
+    private fun countOf(n: String): Int? {
+        val digits = n.map { ch -> if (ch in '٠'..'٩') '0' + (ch - '٠') else ch }.joinToString("")
+        digits.toIntOrNull()?.let { return it }
+        return when (n) {
+            "اثنين", "اثنتين", "إثنين", "تنين" -> 2
+            "ثلاث", "ثلاثة", "ثلاثه", "تلات", "تلاتة" -> 3
+            "أربع", "اربع", "أربعة", "اربعة" -> 4
+            "خمس", "خمسة", "خمسه" -> 5
+            "ست", "ستة" -> 6
+            "سبع", "سبعة" -> 7
+            "ثمان", "ثماني", "ثمانية" -> 8
+            "تسع", "تسعة" -> 9
+            "عشر", "عشرة" -> 10
+            else -> null
+        }
     }
 
     private fun sendArabic(t: String): AgentCommand? {

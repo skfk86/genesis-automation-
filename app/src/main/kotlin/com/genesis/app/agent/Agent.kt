@@ -89,6 +89,9 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     val steps = mutableStateListOf<StepLine>()
     /** Offer a shortcut to the setup screen (for example when the accessibility service is off). */
     var offerSetup by mutableStateOf(false)
+    /** Offer Android's "photos and videos" permission; after it is allowed, [retry] is sent again. */
+    var offerMediaAccess by mutableStateOf(false)
+    var retry: String? = null
     /** Offer a shortcut to Android's "notification access" screen (needed for auto-reply). */
     var offerNotificationAccess by mutableStateOf(false)
     /** Set while the agent waits for "yes / no" inside the chat (sends from a notification). */
@@ -117,27 +120,30 @@ class Agent(private val appContext: Context) {
     /** A file the person picked to send (copied into the app's outbox). */
     data class Attachment(val uri: String, val mime: String, val name: String) {
         val isImage get() = mime.startsWith("image/")
-        val label get() = if (isImage) "صورة «$name»" else if (mime.startsWith("video/")) "فيديو «$name»" else "ملف «$name»"
+        val isVideo get() = mime.startsWith("video/")
+        val label get() = if (isImage) "صورة «$name»" else if (isVideo) "فيديو «$name»" else "ملف «$name»"
     }
-    var attachment by mutableStateOf<Attachment?>(null)
+    /** Files the person picked to send together (at most [MAX_FILES]). */
+    var attachments by mutableStateOf<List<Attachment>>(emptyList())
         private set
 
-    /** Copies a picked file into the outbox, so WhatsApp can read it through our FileProvider. */
-    fun attach(uri: android.net.Uri) {
+    /** Copies picked files into the outbox, so WhatsApp can read them through our FileProvider. */
+    fun attach(uris: List<android.net.Uri>) {
         val cr = appContext.contentResolver
-        val name = runCatching {
-            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull()?.replace(Regex("[\\\\/:*?\"<>|]"), "_")?.take(80) ?: "file"
-        val dir = java.io.File(appContext.filesDir, "outbox").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val out = java.io.File(dir, name)
-        val ok = runCatching { cr.openInputStream(uri)?.use { i -> out.outputStream().use { o -> i.copyTo(o) } } != null }.getOrDefault(false)
-        if (!ok || out.length() == 0L) { log("تعذّر قراءة الملف المختار.", failed = true); return }
-        if (out.length() > 100L * 1024 * 1024) { out.delete(); log("الملف أكبر من 100 ميغابايت، وهذا حد واتساب.", failed = true); return }
-        val shared = androidx.core.content.FileProvider.getUriForFile(appContext, "${appContext.packageName}.files", out)
-        attachment = Attachment(shared.toString(), cr.getType(uri) ?: "application/octet-stream", name)
+        var list = attachments
+        for (uri in uris) {
+            if (list.size >= MAX_FILES) { log("أرسل حتى $MAX_FILES ملفات في المرة الواحدة.", failed = true); break }
+            val name = runCatching {
+                cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull() ?: "file"
+            val file = MediaFiles.copy(appContext, uri, name, cr.getType(uri), clear = list.isEmpty())
+            if (file == null) { log("تعذّر قراءة «$name» أو حجمه أكبر من 100 ميغابايت (حد واتساب).", failed = true); continue }
+            list = list + file
+        }
+        attachments = list
     }
 
-    fun clearAttachment() { attachment = null }
+    fun clearAttachment() { attachments = emptyList() }
 
     /** Stops the running request: refuses a pending approval and ends the loop before its next step. */
     fun stop() {
@@ -281,20 +287,20 @@ class Agent(private val appContext: Context) {
             if (lastReply != null && lastAsk != null)
                 LessonStore.add(appContext, com.genesis.extensions.Lessons.fromCorrection(lastAsk.text, lastReply.text, text))
         }
-        val file = attachment
-        attachment = null
+        val files = attachments
+        attachments = emptyList()
         busy = true
         runningScheduled = scheduled
         stopRequested = false
         // The chat keeps only the newest bubbles in memory (older ones are in the task history).
         while (items.size > ChatHistory.MAX * 2) items.removeAt(0)
-        items += ChatItem(nextId++, fromUser = true, text = (if (scheduled) marker else "") + (file?.let { "📎 ${it.name}\n" } ?: "") + typed)
+        items += ChatItem(nextId++, fromUser = true, text = (if (scheduled) marker else "") + (if (files.isEmpty()) "" else files.joinToString("") { "📎 ${it.name}\n" }) + typed)
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
         current = reply
         job = scope.launch {
             try {
-                if (file != null) sendFile(text, file, reply)
+                if (files.isNotEmpty()) sendFile(text, files, reply)
                 else handle(text, reply, scheduled, plan = planFirst || Prefs.planMode(appContext))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 reply.approval = null
@@ -393,7 +399,8 @@ class Agent(private val appContext: Context) {
             return
         }
         if (fromLoop && AgentGuard.needsApprovalFromLoop(command) &&
-            command !is AgentCommand.SendMessage && command !is AgentCommand.SendMany && command !is AgentCommand.ReplyEmail) {
+            command !is AgentCommand.SendMessage && command !is AgentCommand.SendMany && command !is AgentCommand.ReplyEmail &&
+            command !is AgentCommand.SendMedia) {
             // Sends show their own card with the exact text; these get one here.
             reply.approveLabel = "نعم، نفّذ"
             if (!askInApp(reply, "الوكيل يطلب: ${describe(command)}\nهل أنفّذ؟")) {
@@ -417,6 +424,7 @@ class Agent(private val appContext: Context) {
             is AgentCommand.SuggestReplies -> return suggest(command, reply)
             is AgentCommand.ReplyEmail -> return replyEmail(command, reply, autoOk)
             is AgentCommand.AutoReplyStyle -> return replyStyle(command, reply)
+            is AgentCommand.SendMedia -> return sendMedia(command, text, reply, autoOk)
             else -> Unit
         }
         if (command is AgentCommand.Chat) {
@@ -425,7 +433,7 @@ class Agent(private val appContext: Context) {
             return
         }
         if (command == AgentCommand.Unknown && GREETING.matches(text)) {
-            reply.text = "أهلاً بك 👋 أنا GENESIS، أنفّذ لك أوامر واتساب. مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأمي: وصلت\n• رد على أحمد لمدة ساعة\n• ماذا فاتني؟\n• رد على إيميل أحمد: شكراً، وصلني" +
+            reply.text = "أهلاً بك 👋 أنا GENESIS، أنفّذ لك أوامر واتساب. مثلاً:\n• أرسل لأحمد: سأتأخر ربع ساعة\n• اقرأ محادثة أحمد\n• بعد ساعة أرسل لأمي: وصلت\n• رد على أحمد لمدة ساعة\n• ماذا فاتني؟\n• رد على إيميل أحمد: شكراً، وصلني\n• أرسل آخر صورة لأحمد" +
                 if (model() == null) "\n\nلأدردش معك بحرية وأفهم أي صيغة، أضف مفتاح Groq من الإعدادات." else ""
             reply.status = Status.DONE
             return
@@ -457,7 +465,8 @@ class Agent(private val appContext: Context) {
             is AgentCommand.ReadChat -> read(command, pkg, reply)
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
             is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.StopAutoReplyFor, is AgentCommand.Chat, AgentCommand.Unknown,
-            AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle -> Unit
+            AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle,
+            is AgentCommand.SendMedia -> Unit
         }
     }
 
@@ -531,45 +540,123 @@ class Agent(private val appContext: Context) {
         finish(r, reply)
     }
 
-    /** "أرسلها لأحمد: تفضل" with a picked file: share it to that one WhatsApp chat, send after approval. */
-    private suspend fun sendFile(text: String, file: Attachment, reply: ChatItem) {
+    /** "أرسلها لأحمد: تفضل" with picked files: share them to that one WhatsApp chat. */
+    private suspend fun sendFile(text: String, files: List<Attachment>, reply: ChatItem) {
         val m = FILE_TO.find(text.trim())
         val said = (m?.groupValues?.get(1) ?: text.trim().takeIf { it.split(' ').size <= 3 }).orEmpty().trim()
         val caption = m?.groupValues?.get(2)?.trim()?.ifBlank { null }
         if (said.isEmpty()) {
-            attachment = file
-            reply.text = "لمن أرسل ${file.label}؟ اكتب مثلاً: أرسلها لأحمد: تفضل"
+            attachments = files
+            reply.text = "لمن أرسل ${filesLabel(files)}؟ اكتب مثلاً: أرسلها لأحمد: تفضل"
             reply.status = Status.NEEDS_YOU
             return
         }
-        val contact = Prefs.aliases(appContext)[said] ?: said
+        deliver(said, files, caption, reply, autoApprove = Prefs.autoApprove(appContext))
+    }
+
+    /** "أرسل آخر 3 صور لأحمد": the newest files of that kind from the phone, then [deliver]. */
+    private suspend fun sendMedia(c: AgentCommand.SendMedia, typed: String, reply: ChatItem, autoApprove: Boolean) {
+        val what = mediaLabel(c.kind, c.count)
+        if (!MediaFiles.hasAccess(appContext, c.kind)) {
+            reply.text = "لأجد $what أحتاج إذن «الصور والفيديو» من Android (للقراءة فقط، ولا يخرج شيء إلا ما تطلب إرساله). اضغط الزر وسأكمل مباشرة."
+            reply.status = Status.NEEDS_YOU
+            reply.offerMediaAccess = true
+            reply.retry = typed
+            return
+        }
+        reply.text = "أبحث عن $what في هاتفك…"
+        val found = withContext(Dispatchers.IO) { runCatching { MediaFiles.latest(appContext, c.kind, c.count) }.getOrDefault(emptyList()) }
+        if (found.isEmpty()) {
+            reply.text = "لم أجد ${mediaLabel(c.kind, 1)} في هاتفك" +
+                (if (MediaFiles.partialOnly(appContext)) "، لأنك سمحت لي بصور محددة فقط. اسمح بكل الصور من إعدادات Android ← التطبيقات ← GENESIS ← الأذونات، أو أرفق الملف بزر المشبك." else ".")
+            reply.status = Status.FAILED
+            return
+        }
+        val files = withContext(Dispatchers.IO) {
+            found.mapIndexedNotNull { i, f -> MediaFiles.copy(appContext, f.uri, f.name, f.mime, clear = i == 0) }
+        }
+        if (files.isEmpty()) {
+            reply.text = "وجدتُ $what لكن تعذّر قراءتها."
+            reply.status = Status.FAILED
+            return
+        }
+        if (files.size < c.count) reply.steps += StepLine("وجدتُ ${files.size} فقط من ${c.count}").apply { state = StepState.DONE }
+        deliver(c.contact, files, c.caption, reply, autoApprove)
+    }
+
+    /**
+     * Shares [files] to [said]'s WhatsApp chat with Android's official share (the chat opened by its
+     * number, no searching). With the accessibility service on, GENESIS presses send after approval
+     * and checks WhatsApp came back to the chat; without it, or with screen control off, WhatsApp
+     * opens with everything ready and the owner presses send.
+     */
+    private suspend fun deliver(said: String, files: List<Attachment>, caption: String?, reply: ChatItem, autoApprove: Boolean) {
+        val label = filesLabel(files)
         val pkg = whatsAppPackage() ?: run { reply.text = "واتساب غير مثبّت على هذا الهاتف."; reply.status = Status.FAILED; return }
-        if (GenesisAccessibilityService.instance == null) {
-            attachment = file
-            reply.text = "أحتاج تفعيل «خدمة تسهيل الاستخدام» لأضغط إرسال في واتساب. اضغط «الإعداد»."
-            reply.status = Status.NEEDS_YOU; reply.offerSetup = true
-            return
-        }
-        val found = ContactsLookup.whatsAppNumber(appContext, contact)
+        val contact = Prefs.aliases(appContext)[said] ?: said
+        val typedNumber = phoneNumber(contact)
+        val found = typedNumber?.let { ContactsLookup.Match(contact, it) } ?: ContactsLookup.whatsAppNumber(appContext, contact)
         if (found == null) {
-            attachment = file
-            reply.text = "لإرسال الملفات أحتاج رقم «$contact» من جهات الاتصال، محفوظاً وعليه واتساب، وبدون تشابه مع اسم آخر.\n" +
-                (if (!ContactsLookup.hasAccess(appContext)) "فعّل إذن جهات الاتصال من الإعدادات، " else "اكتب الاسم كما هو محفوظ بالضبط، ") + "ثم أعد الإرسال (الملف ما زال مرفقاً)."
+            attachments = files
+            reply.text = if (contact.any { it.isDigit() } && contact.count { it.isDigit() } >= 7)
+                "اكتب الرقم مع مفتاح الدولة، مثلاً: أرسلها لـ 249912345678 (الملف ما زال مرفقاً)."
+            else "لإرسال الملفات أحتاج رقم «$contact» من جهات الاتصال، محفوظاً وعليه واتساب، وبدون تشابه مع اسم آخر.\n" +
+                (if (!ContactsLookup.hasAccess(appContext)) "فعّل إذن جهات الاتصال من الإعدادات، " else "اكتب الاسم كما هو محفوظ بالضبط أو رقمه مع مفتاح الدولة، ") +
+                "ثم أعد الإرسال (${if (files.size == 1) "الملف ما زال مرفقاً" else "الملفات ما زالت مرفقة"})."
             reply.status = Status.NEEDS_YOU
             return
         }
-        val task = WhatsAppRecipes.sendMediaByPhone("wa-file-${System.currentTimeMillis()}", found.name, found.phone,
-            ShareSpec(file.uri, file.mime, file.label, caption), effectKey = effectKey(reply, "wa:file", file.name, caption.orEmpty()), pkg = pkg)
-        reply.text = "أرسل ${file.label} إلى ${found.name}" + (caption?.let { " مع: «$it»" } ?: "")
-        val r = runTask(task, reply, autoApprove = Prefs.autoApprove(appContext))
+        Prefs.setLast(appContext, found.name, null)
+        val share = ShareSpec(files[0].uri, MediaFiles.commonMime(files.map { it.mime }), label, caption,
+            more = files.drop(1).map { it.uri })
+        val canPress = GenesisAccessibilityService.instance != null && Prefs.screenControl(appContext) != "off"
+        if (!canPress) {
+            // The official way only: WhatsApp opens on that chat with the files ready; the owner sends.
+            val ok = withContext(Dispatchers.Main) {
+                runCatching { appContext.startActivity(MediaFiles.shareIntent(appContext, pkg, share.copy(jid = "${found.phone}@s.whatsapp.net"))) }.isSuccess
+            }
+            reply.text = if (ok) "فتحتُ محادثة ${found.name} في واتساب وفيها $label جاهزة" + (caption?.let { " مع «$it»" } ?: "") +
+                ". اضغط زر الإرسال الأخضر لترسلها." +
+                (if (GenesisAccessibilityService.instance == null) "\nلأضغط الإرسال عنك بعد موافقتك، فعّل «خدمة تسهيل الاستخدام» من الإعداد." else "")
+                else "لم يفتح واتساب للمشاركة. تأكد أنه مثبّت ويعمل."
+            reply.status = if (ok) Status.DONE else Status.FAILED
+            return
+        }
+        val task = WhatsAppRecipes.sendMediaByPhone("wa-file-${System.currentTimeMillis()}", found.name, found.phone, share,
+            effectKey = effectKey(reply, "wa:file", files.joinToString(",") { it.name }, caption.orEmpty()), pkg = pkg)
+        reply.text = "أرسل $label إلى ${found.name}" + (caption?.let { " مع: «$it»" } ?: "")
+        val r = runTask(task, reply, autoApprove = autoApprove)
         reply.text = when (r.result) {
-            RunResult.SUCCESS -> "تم ✓ أرسلتُ ${file.label} إلى ${found.name}، وعاد واتساب إلى المحادثة بعد الإرسال."
+            RunResult.SUCCESS -> "تم ✓ أرسلتُ $label إلى ${found.name}، وعاد واتساب إلى المحادثة بعد الإرسال."
             RunResult.REJECTED_BY_USER -> "لم أرسل شيئاً، كما طلبت."
             RunResult.STOPPED -> "أوقفتُ المهمة. لم يُرسل شيء."
-            RunResult.NEEDS_USER -> "لم أستطع التأكد هل أُرسل ${file.label}، ولن أعيد الإرسال حتى لا يتكرر. افتح محادثة ${found.name} وتحقق."
+            RunResult.NEEDS_USER -> "لم أستطع التأكد هل أُرسلت $label، ولن أعيد الإرسال حتى لا تتكرر. افتح محادثة ${found.name} وتحقق."
             RunResult.FAILED -> "لم يكتمل الإرسال: لم تظهر شاشة الإرسال في واتساب كما توقعت. لم يُرسل شيء."
         }
+        if (r.result == RunResult.FAILED) attachments = files
         finish(r, reply)
+    }
+
+    private fun filesLabel(files: List<Attachment>): String = when {
+        files.size == 1 -> files[0].label
+        files.all { it.isImage } -> "${files.size} صور"
+        files.all { it.isVideo } -> "${files.size} فيديوهات"
+        else -> "${files.size} ملفات"
+    }
+
+    private fun mediaLabel(kind: com.genesis.automation.ui.MediaKind, n: Int): String = when (kind) {
+        com.genesis.automation.ui.MediaKind.PHOTO -> if (n == 1) "آخر صورة" else "آخر $n صور"
+        com.genesis.automation.ui.MediaKind.SCREENSHOT -> if (n == 1) "آخر لقطة شاشة" else "آخر $n لقطات شاشة"
+        com.genesis.automation.ui.MediaKind.VIDEO -> if (n == 1) "آخر فيديو" else "آخر $n فيديوهات"
+    }
+
+    /** A number typed instead of a name, with its country code: "+249 91 234 5678" -> "249912345678". */
+    private fun phoneNumber(s: String): String? {
+        val t = s.trim().map { c -> if (c in '٠'..'٩') '0' + (c - '٠') else c }.joinToString("")
+        if (!Regex("^\\+?[\\d\\s\\-()]{7,20}$").matches(t)) return null
+        var d = t.filter { it.isDigit() }
+        if (d.startsWith("00")) d = d.drop(2) else if (!t.startsWith("+") && d.startsWith("0")) return null // no country code
+        return d.takeIf { it.length in 8..15 }
     }
 
     private suspend fun read(c: AgentCommand.ReadChat, pkg: String, reply: ChatItem) {
@@ -975,6 +1062,7 @@ class Agent(private val appContext: Context) {
         is AgentCommand.AutoReplyStyle -> "أغيّر أسلوب الرد التلقائي إلى: «${c.instruction}»"
         is AgentCommand.SaveAlias -> "أحفظ اختصاراً: «${c.short}» يعني «${c.full}»"
         is AgentCommand.SuggestReplies -> "أقترح ردوداً على ${c.contact}"
+        is AgentCommand.SendMedia -> "أرسل ${mediaLabel(c.kind, c.count)} إلى ${c.contact}"
         else -> "أفتح واتساب"
     }
 
@@ -1268,6 +1356,8 @@ class Agent(private val appContext: Context) {
                 "would type it. Supported: send a WhatsApp message ('أرسل لأحمد: نص الرسالة'), read or summarise a chat " +
                 "('اقرأ محادثة أحمد'), unread messages and emails ('ماذا فاتني؟'), suggest replies ('اقترح ردوداً على أحمد'), " +
                 "start a reply agent for one person (each person gets their own agent, up to 5 at once: 'رد على أحمد لمدة ساعة'), steer it ('رد على أحمد بأني جاي بعد المغرب' while it runs), stop one ('أوقف الرد التلقائي على أحمد') or all ('أوقف الرد التلقائي'), reply to an email in the notifications ('رد على إيميل أحمد: نص'), " +
+                "send the newest photos, screenshots or videos from the phone's gallery to one WhatsApp chat ('أرسل آخر صورة لأحمد', " +
+                "'أرسل آخر 3 صور لأحمد: من الرحلة', 'أرسل آخر لقطة شاشة لأحمد', 'أرسل آخر فيديو لأحمد'; up to 10), " +
                 "open WhatsApp ('افتح واتساب'). GENESIS asks the user itself before sending. Returns the outcome.",
             inputSchema = buildJsonObject {
                 put("type", "object")
@@ -1277,7 +1367,8 @@ class Agent(private val appContext: Context) {
             needsApproval = false,
             source = ToolLoop.BUILT_IN,
         )
-        private val FILE_TO = Regex("^(?:أرسل|ارسل|ابعث|ابعت|رسل|send)\\S*\\s+(?:(?:ها|ه|هذه|هذا|الصورة|الصوره|الملف|ده|دي|it|this)\\s+)?(?:إلى\\s+|الى\\s+|لـ\\s*|ل|to\\s+)(.+?)(?:\\s*[:：]\\s*(.+))?$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        const val MAX_FILES = 10
+        private val FILE_TO = Regex("^(?:أرسل|ارسل|ابعث|ابعت|رسل|send)\\S*\\s+(?:(?:ها|ه|هم|هن|هذه|هذا|هذول|هذي|الصورة|الصوره|الصور|الملف|الملفات|الفيديو|ده|دي|دول|it|this|them|these)\\s+)?(?:إلى\\s+|الى\\s+|لـ\\s*|ل|to\\s+)(.+?)(?:\\s*[:：]\\s*(.+))?$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         private val MEMORY = Regex("^(?:تذكّر|تذكر|احفظ في ذاكرتك|خلي في بالك|خلّي في بالك)(?:\\s+|\\s*[:،,]\\s*)(?:(?:أن|ان|إن)\\s+)?(.{3,300})$", RegexOption.DOT_MATCHES_ALL)
         private val GREETING = Regex("^(?:مرحبا|مرحب|مرحباً|مرحبًا|سلام عليكم|كيفك|كيف الحال|ازيك|إزيك|كيفنك|صباح النور|مساء النور|السلام عليكم.*|سلام|هلا|هلا والله|أهلا|اهلا|أهلاً|هاي|صباح الخير|مساء الخير|hi|hello|hey)[!.؟?\\s]*$", RegexOption.IGNORE_CASE)
         @Volatile private var instance: Agent? = null
