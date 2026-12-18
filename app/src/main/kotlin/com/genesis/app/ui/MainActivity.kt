@@ -90,6 +90,9 @@ internal object Prefs {
     fun setJobModel(c: Context, job: String, provider: String, model: String) = p(c).edit().putString("job_model_${job}_$provider", model.trim()).apply()
     /** Plan mode (like OpenCode's plan agent): show the plan and wait for "go" before doing anything. */
     /** The agent may search the web and read pages (read-only). On by default. */
+    /** Screen control (operate_phone): "off", "ask" (asks before each use, default) or "on". */
+    fun screenControl(c: Context): String = p(c).getString("screen_control", "ask") ?: "ask"
+    fun setScreenControl(c: Context, v: String) = p(c).edit().putString("screen_control", v).apply()
     fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
     fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
     fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)

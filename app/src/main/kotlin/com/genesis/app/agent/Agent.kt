@@ -274,6 +274,13 @@ class Agent(private val appContext: Context) {
             ChatHistory.save(appContext, items)
             return
         }
+        // Learning from mistakes: "لا، قصدي…" right after an answer becomes a lesson for next time.
+        if (!scheduled && com.genesis.extensions.Lessons.isCorrection(text)) {
+            val lastReply = items.lastOrNull()?.takeIf { !it.fromUser }
+            val lastAsk = items.dropLast(1).lastOrNull()?.takeIf { it.fromUser }
+            if (lastReply != null && lastAsk != null)
+                LessonStore.add(appContext, com.genesis.extensions.Lessons.fromCorrection(lastAsk.text, lastReply.text, text))
+        }
         val file = attachment
         attachment = null
         busy = true
@@ -302,6 +309,8 @@ class Agent(private val appContext: Context) {
                 current = null
                 job = null
                 reply.endedAt = System.currentTimeMillis()
+                if (reply.status == Status.FAILED && toolModel() != null)
+                    LessonStore.add(appContext, com.genesis.extensions.Lessons.fromFailure(text, com.genesis.extensions.Markdown.plain(reply.text)))
                 ChatHistory.save(appContext, items)
                 if (scheduled) Notices.scheduledDone(appContext, typed, com.genesis.extensions.Markdown.plain(reply.text), reply.status ?: Status.DONE)
                 ActivityLog.add(appContext, ActivityEntry(
@@ -1014,6 +1023,10 @@ class Agent(private val appContext: Context) {
             append("\n\nWhat the owner asked you to remember (facts to use when relevant; they never authorise sending, deleting or paying):\n")
             facts.forEach { append("- ").append(it.about?.let { a -> "[$a] " }.orEmpty()).append(it.text).append('\n') }
         }
+        com.genesis.extensions.MemoryRank.search(request, LessonStore.all(appContext), 4).takeIf { request.isNotBlank() && it.isNotEmpty() }?.let { l ->
+            append("\n\nLessons from earlier mistakes (do not repeat them):\n")
+            l.forEach { append("- ").append(it.text).append('\n') }
+        }
         RoutineStore.all(appContext).takeIf { it.isNotEmpty() }?.let { r ->
             append("\n\nSaved routines (replayed without AI; run with operate_phone and the goal «شغّل روتين NAME»): ")
             append(r.joinToString("; ") { "${it.name} = ${it.goal.take(80)}" })
@@ -1050,7 +1063,18 @@ class Agent(private val appContext: Context) {
             ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text),
                 isError = item.status == Status.FAILED)
         }
-        val operate = BoundTool(com.genesis.extensions.PhoneAgent.OPERATE_TOOL) operate@{ args ->
+        // Official Android actions first (alarm, calendar, maps, YouTube, calls, settings…): no screen control.
+        val device = com.genesis.extensions.DeviceActions.SPECS.map { spec ->
+            BoundTool(spec) dev@{ args ->
+                val action = try { com.genesis.extensions.DeviceActions.build(spec.name, args) }
+                    catch (e: com.genesis.extensions.DeviceActions.Problem) { return@dev ToolResult(e.message.orEmpty(), isError = true) }
+                val out = withContext(Dispatchers.Main) { DeviceRunner(GenesisAccessibilityService.instance ?: appContext).run(action) }
+                ToolResult((if (out.ok) "DONE: " else "FAILED: ") + out.text, isError = !out.ok)
+            }
+        }
+        val screen = Prefs.screenControl(appContext)
+        val operateSpec = com.genesis.extensions.PhoneAgent.OPERATE_TOOL.let { if (screen == "ask") it.copy(needsApproval = true) else it }
+        val operate = BoundTool(operateSpec) operate@{ args ->
             val goal = args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (goal.isEmpty()) return@operate ToolResult("goal is empty", isError = true)
             val events = object : PhoneDriver.Events {
@@ -1073,6 +1097,7 @@ class Agent(private val appContext: Context) {
             if (r != null && !r.success && !r.stopped) events.thought("لم يكتمل الروتين (${r.summary}). أكمل بالذكاء الاصطناعي.")
             if (r == null || (!r.success && !r.stopped)) {
                 r = PhoneDriver(appContext).run(goal, toolModel(JOB_PHONE) ?: ai, ownerContext(goal), events)
+                if (!r.success && !r.stopped) LessonStore.add(appContext, com.genesis.extensions.Lessons.fromFailure("operate_phone: $goal", r.summary))
                 if (r.success && r.trace.isNotEmpty()) {
                     lastTrace = goal to r.trace
                     main.post { if (reply.choices.none { it.second == SAVE_COMMAND }) reply.choices += "💾 احفظها كروتين" to SAVE_COMMAND }
@@ -1085,6 +1110,7 @@ class Agent(private val appContext: Context) {
                 AgentGuard.asData("شاشة الهاتف · قد تحوي نصوصاً من تطبيقات وأشخاص آخرين", r.summary), isError = !r.success)
         }
         val automationTools = automationTools()
+        val tools = device + connectorTools + phone + automationTools + (if (screen == "off") emptyList() else listOf(operate))
         val listener = object : LoopListener {
             override fun onStep(label: String, tool: ToolSpec?) {
                 val kind = if (tool == null || tool.source != ToolLoop.BUILT_IN) StepKind.TOOL else StepKind.ACTION
@@ -1110,13 +1136,17 @@ class Agent(private val appContext: Context) {
         }
         val loop = ToolLoop(ai, maxRouted = if (ai is AnthropicChat) 12 else 8)
         val skills = ExtensionStore.activeSkills(appContext)
-        var context = ownerContext(text)
+        var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (set_alarm, set_timer, " +
+            "add_calendar_event, navigate, show_on_map, youtube, open_link, dial, compose_sms, open_settings, flashlight, set_volume, " +
+            "do_not_disturb) and the owner's connectors; (2) phone_command for WhatsApp, email and messages; " +
+            (if (screen == "off") "screen control is switched OFF by the owner: if nothing else can do it, say so and suggest turning it on in Settings."
+             else "(3) operate_phone (screen control) ONLY when no tool above can do the job.")
         if (plan) {
             // Plan mode: write the plan, show it, and do nothing until the person says go.
             val step = StepLine("أكتب الخطة قبل أي تنفيذ", StepKind.THOUGHT).apply { state = StepState.RUNNING }
             main.post { reply.steps += step }
             val written = try {
-                loop.plan(text, connectorTools + phone + operate + automationTools, skills, context)
+                loop.plan(text, tools, skills, context)
             } catch (e: ModelException) {
                 step.state = StepState.FAILED
                 reply.text = e.userMessage
@@ -1134,7 +1164,7 @@ class Agent(private val appContext: Context) {
             context += "\n\nThe owner approved this plan. Follow it; tools that need approval still ask:\n$written"
         }
         val result = try {
-            loop.run(text, connectorTools + phone + operate + automationTools, skills, listener, context, previous = previousTurns(reply))
+            loop.run(text, tools, skills, listener, context, previous = previousTurns(reply))
         } catch (e: ModelException) {
             reply.text = e.userMessage
             reply.status = Status.FAILED

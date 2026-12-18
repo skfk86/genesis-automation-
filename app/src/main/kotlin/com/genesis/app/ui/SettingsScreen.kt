@@ -257,6 +257,21 @@ private fun MemoryPage() {
             }
         }
     }
+    var lessons by remember { mutableStateOf(com.genesis.app.agent.LessonStore.all(context)) }
+    Card {
+        Text("دروس من الأخطاء", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("حين تفشل مهمة أو تصحّحني («لا، قصدي…») أكتب درساً، وأقرؤه قبل الطلبات المشابهة حتى لا أكرر الخطأ.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        lessons.sortedByDescending { it.createdAt }.forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(f.text, Modifier.weight(1f), color = Calm.Text, fontSize = 13.sp, lineHeight = 19.sp)
+                Pill("احذف", danger = true) { com.genesis.app.agent.LessonStore.delete(context, f.id); lessons = com.genesis.app.agent.LessonStore.all(context) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -368,6 +383,23 @@ private fun AgentPage() {
         Text(
             if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
             else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
+        Text("التحكم بالشاشة (احتياط)", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        var screen by remember { mutableStateOf(Prefs.screenControl(context)) }
+        val modes = listOf("off", "ask", "on")
+        Segmented(listOf("متوقف", "اسألني", "مسموح"), modes.indexOf(screen).coerceAtLeast(1)) { i ->
+            screen = modes[i]; Prefs.setScreenControl(context, screen)
+        }
+        Text(
+            "يعمل الوكيل أولاً بأوامر أندرويد الرسمية (منبه، تقويم، خرائط، يوتيوب، اتصال، إعدادات) وبالإضافات. " +
+                when (screen) {
+                    "off" -> "التحكم بالشاشة مطفأ: إن لم توجد طريقة رسمية يخبرك بذلك ولا يلمس شيئاً."
+                    "on" -> "إن لم توجد طريقة رسمية يتحكم بالشاشة مباشرة، وتبقى الموافقة قبل أي إرسال أو حذف."
+                    else -> "إن لم توجد طريقة رسمية يسألك أولاً قبل أن يتحكم بالشاشة."
+                },
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
         )
     }
