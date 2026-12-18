@@ -98,7 +98,7 @@ object MediaFiles {
         return Agent.Attachment(shared.toString(), mime ?: cr.getType(uri) ?: "application/octet-stream", out.name)
     }
 
-    /** One type for several files: the exact type, else the shared family ("image/*"), else any. */
+    /** One type for several files: the exact type, else the shared family (image/any), else any type. */
     fun commonMime(mimes: List<String>): String {
         val d = mimes.distinct()
         if (d.size == 1) return d[0]
