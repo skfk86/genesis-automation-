@@ -298,13 +298,31 @@ class PhoneScenariosTest {
         /** Types [text] into GENESIS's chat box and presses send, like the owner. */
         fun type(text: String) {
             openGenesis()
-            val box = device.findObject(By.pkg(APP).desc("اكتب أمرك")) ?: error("GENESIS chat box not found")
+            val box = device.findObject(By.pkg(APP).clazz("android.widget.EditText"))
+                ?: device.findObject(By.pkg(APP).desc("اكتب أمرك")) ?: error("GENESIS chat box not found")
             box.click()
-            box.text = text
-            SystemClock.sleep(400)
+            SystemClock.sleep(300)
+            runCatching { box.text = text }
+            // GENESIS's send button shows only once the box has text. If setting the text did not take
+            // (Compose field), paste it the way a person would.
+            var send = device.wait(Until.findObject(By.pkg(APP).desc("إرسال")), 1_500)
+            if (send == null) {
+                instr.runOnMainSync {
+                    ctx.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("command", text))
+                }
+                box.click()
+                SystemClock.sleep(300)
+                shell("input keyevent 279") // KEYCODE_PASTE
+                send = device.wait(Until.findObject(By.pkg(APP).desc("إرسال")), 2_000)
+            }
+            if (send == null) {
+                shell("input keycombination 113 50") // Ctrl+V
+                send = device.wait(Until.findObject(By.pkg(APP).desc("إرسال")), 2_000)
+            }
             shot("كتابة الأمر: $text")
             markNow()
-            (device.findObject(By.pkg(APP).desc("إرسال")) ?: error("GENESIS send button not found")).click()
+            (send ?: error("GENESIS send button not found (the command could not be typed)")).click()
         }
 
         fun tapText(text: String) {
