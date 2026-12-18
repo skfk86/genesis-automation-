@@ -286,6 +286,7 @@ private fun SkillCard(s: SkillEntry, added: Boolean, onAdd: () -> Unit) {
             }
             Spacer(Modifier.width(8.dp))
             if (added) Added("مضافة") else Pill("إضافة", onClick = onAdd)
+        }
     }
 }
 
