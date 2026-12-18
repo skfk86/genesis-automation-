@@ -88,13 +88,13 @@ def shot(name):
 def scroll_shots(name, pages=6):
     """Screenshot a long screen page by page until it stops moving."""
     shot(f"{name}-1")
+    last = adb("exec-out", "screencap", "-p")
     size = sh("wm size").split()[-1]
     w, h = map(int, size.split("x"))
-    last = None
     for i in range(2, pages + 1):
         sh(f"input swipe {w // 2} {int(h * 0.78)} {w // 2} {int(h * 0.30)} 450")
         time.sleep(0.8)
-        now = ET.tostring(dump())
+        now = adb("exec-out", "screencap", "-p")
         if now == last:
             break
         last = now
@@ -196,9 +196,11 @@ def main():
 
     # Settings and the screens it opens.
     tap("الإعدادات", exact=True, required=True)
-    scroll_shots("settings", pages=8)
-    back()
-    tap("الإعدادات", exact=True, required=True)
+    scroll_shots("settings", pages=3)
+    for part in ["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "الرد التلقائي", "طريقة عمل الوكيل", "الاختصارات والمهام", "حول والتحديثات"]:
+        if tap(part, exact=True):
+            scroll_shots("settings-" + part.replace(" ", "_"), pages=3)
+            back()
     if tap("سجل المهام") or tap("History"):
         scroll_shots("history", pages=3)
         back()

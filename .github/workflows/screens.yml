@@ -56,7 +56,6 @@ jobs:
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             python3 scripts/capture-screens.py screens || true
-            SCREENS_LOCALE=en python3 scripts/capture-screens.py screens || true
             adb logcat -d -s AndroidRuntime:E > screens/crash-log.txt 2>/dev/null || true
             ls screens
 

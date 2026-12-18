@@ -119,7 +119,7 @@ fun SetupScreen(onDone: () -> Unit) {
                 }
                 else -> Primary("انتهيت") { onDone() }
             }
-            if (step > 0) Secondary("رجوع") { step -= 1 }
+            if (step > 0) TextAction("رجوع") { step -= 1 }
         }
     }
 }
@@ -162,11 +162,20 @@ fun SetupScreen(onDone: () -> Unit) {
     ) { Text(label, color = Calm.OnAccent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 }
 
+/** A real (outlined) button, for the second choice on a screen. */
 @Composable internal fun Secondary(label: String, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, Color.Transparent, RoundedCornerShape(24.dp)).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).border(1.dp, Calm.Border, RoundedCornerShape(25.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Calm.Text.copy(alpha = 0.85f), fontSize = 14.sp) }
+    ) { Text(label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+}
+
+/** A quiet text action, such as going back a step. */
+@Composable private fun TextAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Calm.Muted, fontSize = 14.sp) }
 }
 
 internal fun open(context: Context, intent: Intent) {

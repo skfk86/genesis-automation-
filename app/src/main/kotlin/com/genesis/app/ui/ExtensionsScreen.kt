@@ -50,6 +50,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.genesis.app.ext.ConnectorHub
@@ -128,13 +129,14 @@ fun ExtensionsScreen(onBack: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ScreenHeader("المهارات والموصلات", "قدرات جديدة لوكيلك بضغطة واحدة", onBack = onBack)
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Stat(arabic(connectors.count { it.enabled }.toLong()), "موصلات", Modifier.weight(1f))
-            Stat(arabic(skills.count { ExtensionStore.skillEnabled(context, it.name) }.toLong()), "مهارات", Modifier.weight(1f))
-            Stat(arabic((Catalog.connectors.size + Catalog.skills.size).toLong()), "في المكتبة", Modifier.weight(1f))
-        }
+        val onConnectors = connectors.count { it.enabled }
+        val onSkills = skills.count { ExtensionStore.skillEnabled(context, it.name) }
+        ScreenHeader(
+            "المهارات والموصلات",
+            if (onConnectors + onSkills == 0) "${arabic((Catalog.connectors.size + Catalog.skills.size).toLong())} إضافة في المكتبة، بضغطة واحدة"
+            else "${arabic(onConnectors.toLong())} موصلات · ${arabic(onSkills.toLong())} مهارات مفعّلة",
+            onBack = onBack,
+        )
 
         if (!hasAi) Box(Modifier.fillMaxWidth().background(Calm.Amber.copy(alpha = 0.12f), RoundedCornerShape(16.dp)).padding(14.dp)) {
             Text("أضف مفتاح Groq المجاني (أو Claude) من الإعدادات: هو الذي يفكّر ويختار الأدوات ويستخدمها.", color = Calm.Amber, fontSize = 13.sp, lineHeight = 20.sp)
@@ -209,12 +211,14 @@ private fun BundleCard(b: BundleEntry, connectorIds: Set<String>, skillNames: Se
     val done = b.connectors.all { it in connectorIds } && b.skills.all { it in skillNames }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LogoTile(b.id, b.monogram, b.color, 52.dp)
+            LogoTile(b.id, b.monogram, b.color, 46.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(b.label, color = Calm.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(b.about, color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                Text(b.label, color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(b.about, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            Spacer(Modifier.width(8.dp))
+            if (done) Added("مثبّتة") else Pill("تثبيت", filled = true, onClick = onInstall)
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             b.connectors.mapNotNull { Catalog.connector(it) }.forEach { c ->
@@ -223,8 +227,6 @@ private fun BundleCard(b: BundleEntry, connectorIds: Set<String>, skillNames: Se
             b.skills.mapNotNull { Catalog.skill(it) }.forEach { s -> Tag(s.label, on = s.id in skillNames) {} }
         }
         note?.let { Text(it, color = Calm.Accent, fontSize = 13.sp, lineHeight = 19.sp) }
-        if (done) Added("الحزمة مثبّتة")
-        else Primary("تثبيت الحزمة", enabled = true, onClick = onInstall)
     }
 }
 
@@ -235,18 +237,17 @@ private fun ConnectorCard(e: ConnectorEntry, installed: Boolean, expandedCard: B
     var key by remember(e.id) { mutableStateOf("") }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !installed, onClick = onToggle)) {
-            LogoTile(e.id, e.monogram, e.color)
+            LogoTile(e.id, e.monogram, e.color, 44.dp)
             Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(e.label, color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(e.category, color = Calm.Muted, fontSize = 12.sp, maxLines = 1)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(e.label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(e.about, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp, maxLines = if (expandedCard) 4 else 2, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { e.auth.forEach { AuthBadge(it) } }
             }
             Spacer(Modifier.width(8.dp))
             if (installed) Added("مضاف")
             else Pill(if (expandedCard) "إغلاق" else "إضافة", onClick = onToggle)
         }
-        Text(e.about, color = Calm.Text.copy(alpha = 0.78f), fontSize = 13.sp, lineHeight = 20.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { e.auth.forEach { AuthBadge(it) } }
         status?.let { (ok, msg) -> Text(msg, color = if (ok) Calm.Accent else Calm.Danger, fontSize = 13.sp, lineHeight = 19.sp) }
         AnimatedVisibility(expandedCard && !installed) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -277,16 +278,14 @@ private fun ConnectorCard(e: ConnectorEntry, installed: Boolean, expandedCard: B
 private fun SkillCard(s: SkillEntry, added: Boolean, onAdd: () -> Unit) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LogoTile(s.id, s.monogram, s.color)
+            LogoTile(s.id, s.monogram, s.color, 44.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(s.label, color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(s.category, color = Calm.Muted, fontSize = 12.sp, maxLines = 1)
+                Text(s.label, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(s.about, color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             if (added) Added("مضافة") else Pill("إضافة", onClick = onAdd)
-        }
-        Text(s.about, color = Calm.Text.copy(alpha = 0.78f), fontSize = 13.sp, lineHeight = 20.sp)
     }
 }
 
@@ -538,17 +537,6 @@ private fun SkillImport(onDone: () -> Unit) {
 // ---------------- Calm pieces ----------------
 
 @Composable
-private fun Stat(value: String, label: String, modifier: Modifier) {
-    Column(
-        modifier.background(Calm.Surface, RoundedCornerShape(18.dp)).border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Text(value, color = Calm.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Text(label, color = Calm.Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
 private fun AuthBadge(kind: AuthKind) {
     val (label, color, glyph) = when (kind) {
         AuthKind.NONE -> Triple("مجاني · بلا حساب", Calm.Accent, AppIcons.BOLT)
@@ -556,12 +544,12 @@ private fun AuthBadge(kind: AuthKind) {
         AuthKind.KEY -> Triple("بمفتاح", Calm.Amber, AppIcons.PLUG)
     }
     Row(
-        Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
+        Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(glyph, color, 13.dp)
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        Glyph(glyph, color, 12.dp)
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }
 
@@ -617,7 +605,7 @@ private fun SectionLabel(text: String) {
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(20.dp)).border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-            .padding(16.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
@@ -660,12 +648,13 @@ private fun Primary(label: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Pill(label: String, danger: Boolean = false, onClick: () -> Unit) {
+private fun Pill(label: String, danger: Boolean = false, filled: Boolean = false, onClick: () -> Unit) {
     val color = if (danger) Calm.Danger else Calm.Accent
     Box(
-        Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+        Modifier.clip(RoundedCornerShape(18.dp)).background(if (filled) color else Color.Transparent)
+            .border(1.dp, color.copy(alpha = if (filled) 1f else 0.6f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
-    ) { Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(label, color = if (filled) Calm.OnAccent else color, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false) }
 }
 
 @Composable

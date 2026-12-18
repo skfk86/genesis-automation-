@@ -35,7 +35,7 @@ fun UpdatePanel() {
     val info = Updater.available
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("التحديثات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Text("نسختك: ${BuildConfig.VERSION_NAME}", color = Calm.Muted, fontSize = 13.sp)
+        Text("نسختك: \u2066${BuildConfig.VERSION_NAME}\u2069", color = Calm.Muted, fontSize = 13.sp)
         val status = when (Updater.phase) {
             Updater.Phase.IDLE -> null
             Updater.Phase.CHECKING -> "أتحقق من وجود نسخة جديدة…"

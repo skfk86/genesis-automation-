@@ -142,7 +142,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
 
                 GroupLabel("التطبيق")
                 NavGroup {
-                    NavRow(AppIcons.INFO, Calm.Muted, "حول والتحديثات", "الإصدار ${BuildConfig.VERSION_NAME}") { page = SettingsPage.ABOUT }
+                    NavRow(AppIcons.INFO, Calm.Muted, "حول والتحديثات", "الإصدار \u2066${BuildConfig.VERSION_NAME}\u2069") { page = SettingsPage.ABOUT }
                 }
             } else {
                 ScreenHeader(current.title, onBack = { page = null })
@@ -324,7 +324,7 @@ private fun AboutPage() {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Orb(44.dp, active = false)
         Text("GENESIS", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
-        Text("الإصدار ${BuildConfig.VERSION_NAME}", color = Calm.Muted, fontSize = 12.sp)
+        Text("الإصدار \u2066${BuildConfig.VERSION_NAME}\u2069", color = Calm.Muted, fontSize = 12.sp)
     }
 }
 
