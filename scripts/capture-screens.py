@@ -125,7 +125,6 @@ def main():
     shot("setup-1-welcome")
     tap("ابدأ", exact=True, required=True)
     shot("setup-2-accessibility-off")
-    primary = find("فتح الإعدادات", exact=True)
     tap("كيف أفعّلها؟")
     shot("setup-2-accessibility-help")
     # Turn the service on the way a person would after following the help, then continue.
@@ -133,7 +132,7 @@ def main():
     sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.service.GenesisAccessibilityService")
     sh("settings put secure accessibility_enabled 1")
     for _ in range(15):
-        bound = "GenesisAccessibilityService" in sh("dumpsys accessibility | grep -i 'bound services'")
+        bound = "label=GENESIS" in sh("dumpsys accessibility | grep -i 'bound services'")
         if bound:
             break
         time.sleep(1)
@@ -141,12 +140,20 @@ def main():
     print(sh("dumpsys accessibility | grep -iE 'bound services|enabled services' | head -4"))
     time.sleep(2)
     shot("setup-2-accessibility-on")
-    if primary is not None:
-        x, y = bounds(primary)
-        sh(f"input tap {x} {y}")
-        time.sleep(1.5)
-    print("[screens] focused:", sh("dumpsys window | grep -m1 mCurrentFocus"))
-    if find("أبقِني جاهزاً") is None:
+    # A uiautomator dump pauses the service for a moment, so tap "التالي" right after finding it
+    # and come back to the app if the tap landed on another button.
+    for attempt in range(5):
+        node = find("التالي", exact=True)
+        if node is not None:
+            x, y = bounds(node)
+            sh(f"input tap {x} {y}")
+            time.sleep(1.5)
+        if find("أبقِني جاهزاً") is not None:
+            break
+        print("[screens] retry next, focus:", sh("dumpsys window | grep -m1 mCurrentFocus").strip())
+        launch()
+        time.sleep(3)
+    else:
         shot("setup-stuck")
         raise RuntimeError("[screens] did not reach the battery step")
     shot("setup-3-battery")
