@@ -52,7 +52,7 @@ fun MarkdownText(text: String, color: Color, modifier: Modifier = Modifier, font
                     if (i > 0) Spacer(Modifier.height(4.dp))
                     Line(b.rtl) {
                         Text(
-                            spans(b.spans, color, b.rtl), color = Calm.Text,
+                            spans(b.spans, b.rtl), color = Calm.Text,
                             style = style(b.rtl).copy(
                                 fontSize = if (b.level <= 1) (fontSize + 4).sp else if (b.level == 2) (fontSize + 2).sp else (fontSize + 1).sp,
                                 lineHeight = (fontSize + 13).sp, fontWeight = FontWeight.SemiBold,
@@ -61,7 +61,7 @@ fun MarkdownText(text: String, color: Color, modifier: Modifier = Modifier, font
                     }
                 }
                 is Markdown.Block.Paragraph -> Line(b.rtl) {
-                    Text(spans(b.spans, color, b.rtl), color = color, style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp))
+                    Text(spans(b.spans, b.rtl), color = color, style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp))
                 }
                 is Markdown.Block.Item -> Line(b.rtl) {
                     Row(Modifier.fillMaxWidth().padding(start = (b.depth * 18).dp)) {
@@ -70,14 +70,14 @@ fun MarkdownText(text: String, color: Color, modifier: Modifier = Modifier, font
                             style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp, fontWeight = FontWeight.Medium),
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(spans(b.spans, color, b.rtl), color = color, style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp))
+                        Text(spans(b.spans, b.rtl), color = color, style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp))
                     }
                 }
                 is Markdown.Block.Quote -> Line(b.rtl) {
                     Row(Modifier.fillMaxWidth()) {
                         Box(Modifier.width(3.dp).height(22.dp).background(Calm.Accent.copy(alpha = 0.5f), RoundedCornerShape(2.dp)))
                         Spacer(Modifier.width(10.dp))
-                        Text(spans(b.spans, Calm.Muted, b.rtl), color = Calm.Muted, style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp))
+                        Text(spans(b.spans, b.rtl), color = Calm.Muted, style = style(b.rtl).copy(fontSize = fontSize.sp, lineHeight = (fontSize + 10).sp))
                     }
                 }
                 is Markdown.Block.CodeBlock -> Line(false) {
@@ -113,7 +113,7 @@ private fun isolateLatin(s: String, rtl: Boolean): String {
     return if (emails != s) emails else LTR_RUN.replace(s) { if (it.value.any { c -> c == '@' || c == '/' || c == ':' || c == '-' }) iso(it.value) else it.value }
 }
 
-private fun spans(list: List<Markdown.Span>, color: Color, rtl: Boolean): AnnotatedString = buildAnnotatedString {
+private fun spans(list: List<Markdown.Span>, rtl: Boolean): AnnotatedString = buildAnnotatedString {
     val linkStyle = TextLinkStyles(SpanStyle(color = Calm.Accent, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
     for (s in list) when (s) {
         is Markdown.Span.Plain -> append(isolateLatin(s.text, rtl))
