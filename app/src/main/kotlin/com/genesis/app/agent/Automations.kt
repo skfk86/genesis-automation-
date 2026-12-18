@@ -152,3 +152,34 @@ object TriggerHub {
         hits.forEach { Agent.get(c).runTriggered(it) }
     }
 }
+
+/** What the owner asked GENESIS to remember, in the app's private files (never sent to other people). */
+object MemoryStore {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val serializer = ListSerializer(com.genesis.extensions.MemoryFact.serializer())
+
+    private fun file(c: Context) = File(c.filesDir, "memory.json")
+
+    @Synchronized fun all(c: Context): List<com.genesis.extensions.MemoryFact> =
+        runCatching { json.decodeFromString(serializer, file(c).readText()) }.getOrDefault(emptyList())
+
+    /** Null when the memory is full. A fact already saved (same words) is not saved twice. */
+    @Synchronized fun add(c: Context, text: String, about: String? = null): com.genesis.extensions.MemoryFact? {
+        val list = all(c)
+        val clean = text.trim().take(300)
+        list.firstOrNull { it.text == clean }?.let { return it }
+        if (list.size >= com.genesis.extensions.MemoryRank.MAX_FACTS) return null
+        val fact = com.genesis.extensions.MemoryFact((list.maxOfOrNull { it.id } ?: 0L) + 1, clean, about?.trim()?.take(40)?.takeIf { it.isNotEmpty() }, System.currentTimeMillis())
+        write(c, list + fact)
+        return fact
+    }
+
+    @Synchronized fun delete(c: Context, id: Long) = write(c, all(c).filterNot { it.id == id })
+
+    private fun write(c: Context, list: List<com.genesis.extensions.MemoryFact>) {
+        val f = file(c)
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(json.encodeToString(serializer, list))
+        tmp.renameTo(f)
+    }
+}

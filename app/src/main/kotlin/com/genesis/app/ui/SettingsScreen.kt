@@ -58,7 +58,7 @@ import kotlinx.coroutines.delay
 /** The parts of Settings. The main page is a short list; each part opens on its own page. */
 private enum class SettingsPage(val title: String) {
     PERMISSIONS("الأذونات"), AI("الذكاء الاصطناعي"), SENDING("الإرسال والموافقة"), AUTO_REPLY("وكلاء الرد"),
-    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ROUTINES("الروتينات والمحفّزات"), ABOUT("حول GENESIS"),
+    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ROUTINES("الروتينات والمحفّزات"), MEMORY("الذاكرة"), ABOUT("حول GENESIS"),
 }
 
 @Composable
@@ -141,6 +141,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     NavDivider()
                     NavRow(AppIcons.SPARKLES, 0xFF8BD8A8.toColorLong(), "الروتينات والمحفّزات",
                         "${com.genesis.app.agent.RoutineStore.all(context).size} روتين · ${com.genesis.app.agent.TriggerStore.all(context).size} محفّز") { page = SettingsPage.ROUTINES }
+                    NavDivider()
+                    NavRow(AppIcons.INFO, 0xFFB49CFF.toColorLong(), "الذاكرة",
+                        "${com.genesis.app.agent.MemoryStore.all(context).size} معلومة طلبتَ أن أتذكرها") { page = SettingsPage.MEMORY }
                 }
 
                 GroupLabel("التطبيق")
@@ -153,15 +156,19 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     SettingsPage.PERMISSIONS -> PermissionsPage(serviceOn, notifOn, contactsOn, onOpenSetup) {
                         askContacts.launch(android.Manifest.permission.READ_CONTACTS)
                     }
-                    SettingsPage.AI -> Card {
-                        StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
-                        AiKeySection(onChanged = { provider = AiProvider.active(store) })
+                    SettingsPage.AI -> {
+                        Card {
+                            StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
+                            AiKeySection(onChanged = { provider = AiProvider.active(store) })
+                        }
+                        provider?.let { JobModelsCard(it) }
                     }
                     SettingsPage.SENDING -> SendingPage()
                     SettingsPage.AUTO_REPLY -> AutoReplyPage()
                     SettingsPage.AGENT -> AgentPage()
                     SettingsPage.SHORTCUTS -> ShortcutsPage()
                     SettingsPage.ROUTINES -> RoutinesPage()
+                    SettingsPage.MEMORY -> MemoryPage()
                     SettingsPage.ABOUT -> AboutPage()
                 }
             }
@@ -199,6 +206,54 @@ private fun SendingPage() {
             else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل». (موصى به)",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
         )
+    }
+}
+
+/** A lighter model of the same provider for using apps, and for replies and summaries. */
+@Composable
+private fun JobModelsCard(provider: AiProvider) {
+    val context = LocalContext.current
+    val hints = when (provider) {
+        AiProvider.GROQ -> listOf("openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+        AiProvider.CLAUDE -> listOf("claude-sonnet-5-5", "claude-haiku-5-5")
+        AiProvider.GEMINI -> listOf("gemini-2.5-flash-lite")
+        else -> emptyList()
+    }
+    Card {
+        Text("نموذج لكل مهمة", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        PageHint("اتركه فارغاً لاستعمال النموذج الرئيسي (${provider.model(context)}). نموذج أخف لتشغيل التطبيقات أو للردود يجعلها أسرع وأرخص، وفي Groq لكل نموذج حدّ استخدام مستقل، فيتضاعف الاستخدام المجاني.")
+        listOf(com.genesis.app.agent.Agent.JOB_PHONE to "تشغيل التطبيقات", com.genesis.app.agent.Agent.JOB_REPLY to "الردود الآلية والملخّصات").forEach { (job, title) ->
+            var value by remember(provider) { mutableStateOf(Prefs.jobModel(context, job, provider.name).orEmpty()) }
+            Text(title, color = Calm.Muted, fontSize = 13.sp)
+            InputBox(value, "مثلاً: ${hints.firstOrNull() ?: provider.model(context)}", title) { value = it.take(80); Prefs.setJobModel(context, job, provider.name, value) }
+            if (hints.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                hints.forEach { h -> Pill(h) { value = h; Prefs.setJobModel(context, job, provider.name, h) } }
+                if (value.isNotEmpty()) Pill("الرئيسي", danger = true) { value = ""; Prefs.setJobModel(context, job, provider.name, "") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryPage() {
+    val context = LocalContext.current
+    var facts by remember { mutableStateOf(com.genesis.app.agent.MemoryStore.all(context)) }
+    Card {
+        if (facts.isEmpty()) {
+            PageHint("لا شيء في ذاكرتي بعد. اكتب في المحادثة مثلاً:\nتذكّر أن أحمد هو أخي ورقمه في الواتساب باسم حمادة\nتذكّر أني أفضّل الردود القصيرة\nأستعمل هذه المعلومات متى احتجتها، ولا أرسلها لأحد، ولا تستطيع أن تأمرني بإرسال أو حذف.")
+        }
+        facts.sortedByDescending { it.createdAt }.forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    f.about?.let { Text(it, color = Calm.Accent, fontSize = 12.sp) }
+                    Text(f.text, color = Calm.Text, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+                Pill("انسَ", danger = true) { com.genesis.app.agent.MemoryStore.delete(context, f.id); facts = com.genesis.app.agent.MemoryStore.all(context) }
+            }
+        }
     }
 }
 

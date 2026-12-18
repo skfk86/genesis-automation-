@@ -73,6 +73,13 @@ internal object Prefs {
     /** The model chosen for an AI provider (by enum name); null = its default. */
     fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
     fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
+    /**
+     * A different model of the same provider for one kind of work ("phone" = using apps, "reply" =
+     * auto-replies and summaries). Null = the main model. Groq counts its limits per model, so a
+     * second model also doubles the free budget.
+     */
+    fun jobModel(c: Context, job: String, provider: String): String? = p(c).getString("job_model_${job}_$provider", null)?.takeIf { it.isNotBlank() }
+    fun setJobModel(c: Context, job: String, provider: String, model: String) = p(c).edit().putString("job_model_${job}_$provider", model.trim()).apply()
     /** Plan mode (like OpenCode's plan agent): show the plan and wait for "go" before doing anything. */
     /** The agent may search the web and read pages (read-only). On by default. */
     fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
