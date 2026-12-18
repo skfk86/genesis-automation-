@@ -50,3 +50,24 @@ object MemoryRank {
     /** Normalized like the text (ى→ي, أ→ا); words under 3 letters are dropped anyway. */
     private val STOP = setOf("the", "and", "for", "you", "that", "this", "with", "الي", "انا", "انت", "كان", "هذا", "هذه", "التي", "الذي", "ماذا", "كيف", "اريد", "عايز", "عاوز")
 }
+
+/**
+ * Learning from mistakes: a lesson is written when a task fails or the owner corrects the agent
+ * ("لا، قصدي…"), and the relevant lessons go with later requests so the same mistake is not made twice.
+ */
+object Lessons {
+    private val CORRECTION = Regex(
+        "^(?:لا|لأ|لاء|مش كده|مش كدا|مو كذا|ما كذا|ما قصدت|ماقصدت|ما قصدي|قصدي|قصدت|اقصد|أقصد|غلط|خطأ|خطا|لم أقصد|مو هيك|مش هيك|no,|no |i meant|wrong)(?:[\\s،,.:!]|$)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The owner's message corrects the agent's last answer. */
+    fun isCorrection(text: String): Boolean = CORRECTION.containsMatchIn(text.trim())
+
+    fun fromCorrection(previousRequest: String, previousAnswer: String, correction: String): String =
+        "When the owner asked «${previousRequest.take(140)}», you answered «${previousAnswer.replace('\n', ' ').take(140)}» " +
+            "and the owner said that was wrong: «${correction.take(160)}». Next time understand it that way."
+
+    fun fromFailure(request: String, why: String): String =
+        "«${request.take(140)}» failed last time: ${why.replace('\n', ' ').take(200)}. Try a different way (an official tool first)."
+}

@@ -153,22 +153,25 @@ object TriggerHub {
     }
 }
 
-/** What the owner asked GENESIS to remember, in the app's private files (never sent to other people). */
-object MemoryStore {
+/** Facts kept in one private JSON file: what the owner asked to remember, or lessons from mistakes. */
+open class FactFile(private val name: String, private val dropOldestWhenFull: Boolean = false) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val serializer = ListSerializer(com.genesis.extensions.MemoryFact.serializer())
 
-    private fun file(c: Context) = File(c.filesDir, "memory.json")
+    private fun file(c: Context) = File(c.filesDir, name)
 
     @Synchronized fun all(c: Context): List<com.genesis.extensions.MemoryFact> =
         runCatching { json.decodeFromString(serializer, file(c).readText()) }.getOrDefault(emptyList())
 
-    /** Null when the memory is full. A fact already saved (same words) is not saved twice. */
+    /** Null when full. A fact already saved (same words) is not saved twice. */
     @Synchronized fun add(c: Context, text: String, about: String? = null): com.genesis.extensions.MemoryFact? {
-        val list = all(c)
-        val clean = text.trim().take(300)
+        var list = all(c)
+        val clean = text.trim().take(400)
         list.firstOrNull { it.text == clean }?.let { return it }
-        if (list.size >= com.genesis.extensions.MemoryRank.MAX_FACTS) return null
+        if (list.size >= com.genesis.extensions.MemoryRank.MAX_FACTS) {
+            if (!dropOldestWhenFull) return null
+            list = list.sortedBy { it.createdAt }.drop(1)
+        }
         val fact = com.genesis.extensions.MemoryFact((list.maxOfOrNull { it.id } ?: 0L) + 1, clean, about?.trim()?.take(40)?.takeIf { it.isNotEmpty() }, System.currentTimeMillis())
         write(c, list + fact)
         return fact
@@ -183,3 +186,9 @@ object MemoryStore {
         tmp.renameTo(f)
     }
 }
+
+/** What the owner asked GENESIS to remember (never sent to other people). */
+object MemoryStore : FactFile("memory.json")
+
+/** Lessons from failed tasks and the owner's corrections; the oldest go when it is full. */
+object LessonStore : FactFile("lessons.json", dropOldestWhenFull = true)

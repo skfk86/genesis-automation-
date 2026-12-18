@@ -5,6 +5,9 @@
          GENESIS's own update check (GitHub releases). No GENESIS server, no analytics. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Official device tools (0.26): alarms/timers in the clock app, and Do Not Disturb on/off. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Scheduled commands: exact alarms, re-armed after a reboot. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
