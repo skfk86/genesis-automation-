@@ -984,6 +984,9 @@ class Agent(private val appContext: Context) {
             withContext(Dispatchers.Main) { items += item }
             handle(cmd, item, scheduled = false, tools = false)
             item.endedAt = System.currentTimeMillis()
+            // Its outcome goes back to the main reply; a separate bubble would read as a second answer
+            // ("لم أفهم الطلب…" under a good reply). Keep it only when the person must pick something.
+            if (item.choices.isEmpty() && item.approval == null) withContext(Dispatchers.Main) { items.remove(item) }
             // The outcome can quote other people (chats, emails, notifications): hand it back as data, so
             // a planted "send this to…" inside a message is never read as an instruction.
             ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text),

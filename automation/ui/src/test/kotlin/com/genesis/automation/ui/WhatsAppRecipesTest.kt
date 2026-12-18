@@ -85,6 +85,21 @@ class WhatsAppRecipesTest {
     }
 
     @Test
+    fun candidateNamesIgnoresPreviewsAndColons() {
+        var ref = 0
+        val pkg = WhatsAppRecipes.PACKAGE
+        val screen = ScreenSnapshot(pkg, listOf(
+            UiElement(ref++, Role.TEXT_FIELD, text = "Meta", bounds = Bounds(120, 60, 1000, 180), editable = true),
+            UiElement(ref++, Role.TEXT, text = "Meta AI", resourceId = "$pkg:id/conversations_row_contact_name", bounds = Bounds(200, 310, 900, 380)),
+            UiElement(ref++, Role.TEXT, text = "Meta AI:", bounds = Bounds(200, 390, 900, 450)),
+            UiElement(ref++, Role.TEXT, text = "من Meta AI", bounds = Bounds(200, 500, 900, 560)),
+        ), 1080, 2400, 0)
+        assertEquals(listOf("Meta AI"), WhatsAppRecipes.candidateNames(screen, "Meta"))
+        val noIds = ScreenSnapshot(pkg, screen.elements.map { it.copy(resourceId = null) }, 1080, 2400, 0)
+        assertEquals(listOf("Meta AI"), WhatsAppRecipes.candidateNames(noIds, "Meta"))
+    }
+
+    @Test
     fun `a chat whose messages mention the name is never taken for that contact`() {
         var ref = 0
         val pkg = WhatsAppRecipes.PACKAGE
