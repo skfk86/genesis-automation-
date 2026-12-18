@@ -196,6 +196,16 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
             Segmented(listOf("نفّذ مباشرة", "اعرض الخطة أولاً"), if (planMode) 1 else 0) { i ->
                 planMode = i == 1; Prefs.setPlanMode(context, planMode)
             }
+            Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            var workView by remember { mutableStateOf(Prefs.workView(context)) }
+            Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
+                workView = if (i == 1) "curtain" else "panel"; Prefs.setWorkView(context, workView)
+            }
+            Text(
+                if (workView == "curtain") "يُغطّى الهاتف أثناء التنفيذ حتى لا تلمس شيئاً بالخطأ."
+                else "ترى واتساب يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
+                color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp,
+            )
             Text(
                 if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
                 else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
