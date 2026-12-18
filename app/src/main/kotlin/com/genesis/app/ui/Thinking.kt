@@ -88,7 +88,7 @@ internal fun ThinkingPanel(item: ChatItem) {
             Spacer(Modifier.width(10.dp))
             val title = when {
                 working -> "يفكّر ويعمل"
-                else -> "فكّر لمدة ${arabic(seconds)} ث" + if (actions > 0) " · ${arabic(actions.toLong())} ${if (actions == 1) "خطوة" else "خطوات"}" else ""
+                else -> "فكّر لمدة ${arabic(seconds)} ث" + if (actions > 0) " · ${com.genesis.extensions.ArabicCount.of(actions, com.genesis.extensions.ArabicCount.STEP)}" else ""
             }
             if (working) ShimmerText(title) else Text(title, color = Calm.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             if (working) Text("  ${arabic(seconds)} ث", color = Calm.Muted.copy(alpha = 0.7f), fontSize = 12.sp)

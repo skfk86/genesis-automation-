@@ -24,9 +24,12 @@ class SecretStore(context: Context) {
     fun put(name: String, value: String?) {
         // commit(), not apply(): the write is on disk before we return, so killing the app right
         // after saving (or an update that restarts it) cannot lose the key.
-        if (value.isNullOrBlank()) { prefs.edit().remove(name).commit(); return }
+        // A pasted key can carry spaces, line breaks or invisible marks (RTL marks, zero-width spaces);
+        // HTTP refuses those in a header ("Malformed authentication credential"). Keys are plain ASCII.
+        val clean = if (isApiKey(name)) value?.let { com.genesis.extensions.KeyText.clean(it) } else value
+        if (clean.isNullOrBlank()) { prefs.edit().remove(name).commit(); return }
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val data = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val data = cipher.iv + cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
         prefs.edit().putString(name, Base64.encodeToString(data, Base64.NO_WRAP)).commit()
     }
 
@@ -44,8 +47,13 @@ class SecretStore(context: Context) {
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
             init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, IV_SIZE))
         }
+        // Keys saved before cleaning existed are cleaned when read.
         String(cipher.doFinal(data, IV_SIZE, data.size - IV_SIZE), Charsets.UTF_8)
+            .let { if (isApiKey(name)) com.genesis.extensions.KeyText.clean(it) else it }
     }.getOrNull()
+
+    /** AI and connector API keys (plain ASCII); OAuth tokens are JSON and kept exactly as given. */
+    private fun isApiKey(name: String) = name.endsWith("_api_key") || name.startsWith("mcp_key_")
 
     fun has(name: String): Boolean = prefs.contains(name)
 

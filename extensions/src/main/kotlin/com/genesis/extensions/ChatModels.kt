@@ -1,6 +1,7 @@
 package com.genesis.extensions
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -59,6 +60,45 @@ private fun httpWhy(label: String, code: Int): String = when (code) {
     else -> "خطأ من $label (رمز $code)."
 }
 
+/**
+ * Provider errors in plain Arabic. The provider's own English text is shown only when nothing
+ * better is known: a rate limit or a bad key says what to do, not the raw message.
+ */
+object ModelErrors {
+    fun text(label: String, code: Int, apiMessage: String?): String {
+        val m = apiMessage.orEmpty()
+        return when {
+            code == 401 && ("Malformed" in m || "invisible" in m || "unicode" in m) ->
+                "مفتاح $label فيه مسافة أو حرف مخفي التصق معه. احذفه من الإعدادات ← الذكاء الاصطناعي والصقه مرة أخرى."
+            code == 401 -> "مفتاح $label غير صالح أو محذوف. انسخ مفتاحاً جديداً من موقع $label والصقه في الإعدادات ← الذكاء الاصطناعي."
+            code == 429 && ("per day" in m || "(TPD)" in m || "(RPD)" in m) ->
+                "انتهى استخدامك المجاني اليومي في $label لهذا النموذج. جرّب غداً، أو اختر نموذجاً آخر من الإعدادات ← الذكاء الاصطناعي."
+            code == 429 || (code == 413 && "rate_limit" in m) ->
+                "وصلتَ لحد $label المجاني في هذه الدقيقة. انتظر دقيقة وأعد الطلب."
+            code in setOf(403, 404, 413) || code >= 500 -> httpWhy(label, code)
+            m.isBlank() -> httpWhy(label, code)
+            else -> httpWhy(label, code) + "\n" + m.take(160)
+        }
+    }
+
+    /** "Please try again in 7.5s" / "in 1m2.3s" / "in 450ms" → seconds, or null. */
+    fun retryAfterSeconds(message: String?): Double? {
+        val m = Regex("""try again in\s+(?:(\d+)m)?(?:([\d.]+)s|(\d+)ms)""").find(message ?: return null) ?: return null
+        val min = m.groupValues[1].toDoubleOrNull() ?: 0.0
+        val sec = m.groupValues[2].toDoubleOrNull() ?: 0.0
+        val ms = m.groupValues[3].toDoubleOrNull() ?: 0.0
+        return min * 60 + sec + ms / 1000
+    }
+
+    /**
+     * Other Groq models to try when this one hits its limit: each Groq model has its own free
+     * per-minute and per-day allowance, so the next one usually answers at once.
+     */
+    fun groqFallbacks(model: String): List<String> =
+        listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+            .let { all -> if (model in all) all.drop(all.indexOf(model) + 1) + all.take(all.indexOf(model)) else all.drop(1).filter { it != model } }
+}
+
 /** OpenAI-style chat completions with tools (Groq, and any compatible provider). */
 class OpenAiCompatChat(
     private val endpoint: String,
@@ -68,17 +108,42 @@ class OpenAiCompatChat(
     private val http: HttpTransport = UrlConnectionTransport(),
     /** Extra request fields for this provider (Groq's reasoning settings). */
     private val extra: JsonObject = JsonObject(emptyMap()),
+    /** Models of the same provider tried in turn when [model] is over its rate limit. */
+    private val fallbackModels: List<String> = emptyList(),
 ) : ToolChatModel {
 
     override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
-        val body = requestBody(model, system, history, tools, maxTokens, extra)
-        var (code, text) = post(http, endpoint, mapOf("Authorization" to "Bearer $apiKey"), body, label)
+        var limited: ModelException? = null
+        for (m in listOf(model) + fallbackModels) {
+            try {
+                return turnWith(m, system, history, tools, maxTokens)
+            } catch (e: ModelException) {
+                // Only a rate limit moves on to the next model; any other failure is real.
+                if (e.code != "429" && e.code != "413") throw e
+                limited = limited ?: e
+            }
+        }
+        throw limited!!
+    }
+
+    private suspend fun turnWith(m: String, system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
+        // Reasoning fields are for gpt-oss only; other models reject them.
+        val fields = if (m == model || m.startsWith("openai/gpt-oss")) extra else JsonObject(emptyMap())
+        val body = requestBody(m, system, history, tools, maxTokens, fields)
+        val auth = mapOf("Authorization" to "Bearer $apiKey")
+        var (code, text) = post(http, endpoint, auth, body, label)
         // Groq answers 400 tool_use_failed when the model wrote a broken tool call: one retry.
         if (code == 400 && "tool_use_failed" in text) {
-            val again = post(http, endpoint, mapOf("Authorization" to "Bearer $apiKey"), body, label)
+            val again = post(http, endpoint, auth, body, label)
             code = again.first; text = again.second
         }
-        if (code !in 200..299) throw ModelException(httpWhy(label, code) + apiMessage(text)?.let { "\n$it" }.orEmpty(), code.toString())
+        // A short per-minute wait ("try again in 6s") is cheaper than a weaker model: wait once.
+        if (code == 429) ModelErrors.retryAfterSeconds(fullMessage(text))?.takeIf { it <= MAX_WAIT_S }?.let { s ->
+            delay((s * 1000).toLong() + 300)
+            val again = post(http, endpoint, auth, body, label)
+            code = again.first; text = again.second
+        }
+        if (code !in 200..299) throw ModelException(ModelErrors.text(label, code, fullMessage(text)), code.toString())
         return parse(text)
     }
 
@@ -135,9 +200,14 @@ class OpenAiCompatChat(
             return ModelTurn(text, calls)
         }
 
-        fun apiMessage(raw: String): String? = runCatching {
-            Json.parseToJsonElement(raw).jsonObject["error"]!!.jsonObject["message"]!!.jsonPrimitive.contentOrNull?.take(160)
+        fun apiMessage(raw: String): String? = fullMessage(raw)?.take(160)
+
+        fun fullMessage(raw: String): String? = runCatching {
+            Json.parseToJsonElement(raw).jsonObject["error"]!!.jsonObject["message"]!!.jsonPrimitive.contentOrNull
         }.getOrNull()
+
+        /** The longest a rate limit is waited out before trying another model. */
+        const val MAX_WAIT_S = 12.0
     }
 }
 
@@ -152,7 +222,7 @@ class AnthropicChat(
     override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
         val (code, text) = post(http, ENDPOINT, mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01"),
             requestBody(model, system, history, tools, maxTokens), label)
-        if (code !in 200..299) throw ModelException(httpWhy(label, code) + OpenAiCompatChat.apiMessage(text)?.let { "\n$it" }.orEmpty(), code.toString())
+        if (code !in 200..299) throw ModelException(ModelErrors.text(label, code, OpenAiCompatChat.fullMessage(text)), code.toString())
         return parse(text)
     }
 

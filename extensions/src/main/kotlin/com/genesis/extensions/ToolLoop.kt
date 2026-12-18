@@ -221,6 +221,16 @@ class ToolLoop(
                   "عن الحب اقصد") continues or answers the previous one: combine them and act. Resolve pronouns (له، لها، هو، هي)
                   and "it/that" from the conversation. Never ask again something the user already answered; ask at most one
                   question for a request, and only when you truly cannot act.
+                - "واصل الدردشة معه", "رد عليه إذا أرسل", "كلّمه كأنك شخص طبيعي" and the like mean: start the phone's
+                  auto-reply agent for that person (the phone command «رد على <الاسم> لمدة ساعة», with the style as its note).
+                  Its replies are written by the AI from each new message, so never ask the user for a fixed reply text.
+                - A voice message ("رسالة صوتية", "فويس") is the phone command «أرسل رسالة صوتية لـ<الاسم>: <النص>»: GENESIS
+                  records the words in its Arabic voice and the owner approves before it goes.
+                - Booking by message ("احجز لي موعد مع …"): write a short, polite request in the owner's name with the day and
+                  time they want, and send it as a normal message (the owner approves it). When the other side confirms a
+                  time, offer to add it with add_calendar_event. Never say a booking is confirmed before they confirm it.
+                - When the user picked a person from a list ("عثمان اخوي"), use that exact name for the rest of the chat.
+                - Times in Arabic: "7:03 مساءً" or "7:03 صباحاً", never two markers like "م. ص".
                 - Format answers with simple Markdown (short headings, **bold**, "-" lists). Write links as [title](url).
                 - Your final answer says what you did and what you found, with links when the tools gave them.
             """.trimIndent())
