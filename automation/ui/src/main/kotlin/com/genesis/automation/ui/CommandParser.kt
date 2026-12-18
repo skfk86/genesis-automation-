@@ -13,7 +13,8 @@ sealed interface AgentCommand {
     @Serializable data class ReadChat(val contact: String) : AgentCommand
     @Serializable data object OpenWhatsApp : AgentCommand
     /** Answer [contact]'s WhatsApp messages for [minutes] (from the notification, never by navigating). */
-    @Serializable data class AutoReply(val contact: String, val minutes: Int) : AgentCommand
+    /** [note]: what the owner wants this agent to tell or how to talk, given when starting it. */
+    @Serializable data class AutoReply(val contact: String, val minutes: Int, val note: String? = null) : AgentCommand
     @Serializable data object StopAutoReply : AgentCommand
     /** Stops one person's reply agent: "أوقف الرد التلقائي على سناء". */
     @Serializable data class StopAutoReplyFor(val contact: String) : AgentCommand
