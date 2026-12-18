@@ -146,15 +146,17 @@ def main():
     shot("setup-2-accessibility-on")
     # A uiautomator dump pauses the service for a moment, so tap "التالي" right after finding it
     # and come back to the app if the tap landed on another button.
+    # A uiautomator dump turns the service off while it runs (the button would turn back into
+    # "فتح الإعدادات"), so tap "التالي" by position: the main button sits at 86% of the height.
+    size = sh("wm size").split()[-1]
+    w, h = map(int, size.split("x"))
     for attempt in range(5):
-        node = find("التالي", exact=True)
-        if node is not None:
-            x, y = bounds(node)
-            sh(f"input tap {x} {y}")
-            time.sleep(1.5)
+        time.sleep(3)
+        sh(f"input tap {w // 2} {int(h * 0.858)}")
+        time.sleep(1.5)
         if find("أبقِني جاهزاً") is not None:
             break
-        print("[screens] retry next, found:", node is not None, "focus:", sh("dumpsys window | grep -m1 mCurrentFocus").strip())
+        print("[screens] retry next, focus:", sh("dumpsys window | grep -m1 mCurrentFocus").strip())
         sh("input keyevent KEYCODE_BACK") if "Immersive" in sh("dumpsys window | grep -m1 mCurrentFocus") else None
         launch()
         time.sleep(3)
