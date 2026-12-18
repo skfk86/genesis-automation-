@@ -61,7 +61,8 @@ class CommandParserTest {
         assertEquals(AgentCommand.StopAutoReplyFor("أحمد علي"), CommandParser.parse("وقف الرد لأحمد علي"))
         assertEquals(AgentCommand.StopAutoReplyFor("Sana"), CommandParser.parse("stop auto reply to Sana"))
         assertEquals(AgentCommand.StopAutoReply, CommandParser.parse("أوقف الردود"))
-        assertEquals(AgentCommand.AutoReplyStyle("رد على سناء بأني جاي بعد المغرب"), CommandParser.parse("رد على سناء بأني جاي بعد المغرب"))
+        // Only what to say, no style word: may be a one-off reply, so the agent decides when it can.
+        assertEquals(AgentCommand.AutoReplyStyle("رد على سناء بأني جاي بعد المغرب", guessed = true), CommandParser.parse("رد على سناء بأني جاي بعد المغرب"))
         assertEquals(AgentCommand.AutoReply("سناء", 60), CommandParser.parse("رد على سناء لمدة ساعة"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("رد على أحمد لمدة شهر"))
         assertEquals(AgentCommand.SendMessage("أحمد", "تمام، أشوفك بكرة"), CommandParser.parse("رد على أحمد: تمام، أشوفك بكرة"))
@@ -78,7 +79,9 @@ class CommandParserTest {
         assertEquals(AgentCommand.SendMany(listOf("أحمد", "محمد", "سارة"), "الاجتماع الساعة 5"), CommandParser.parse("أرسل لأحمد، محمد و سارة: الاجتماع الساعة 5"))
         assertEquals(AgentCommand.SendMany(listOf("Ahmed", "Sara"), "hi"), CommandParser.parse("send Ahmed, Sara: hi"))
         // One name with a colon stays a single send; a name like «وداعة» is not split.
-        assertEquals(send("أحمد وداعة", "مرحبا"), CommandParser.parse("أرسل لأحمد وداعة: مرحبا"))
+        // One name or two people ("لأبوي وأمي")? Offline it still tries the one contact; with an AI key the
+        // agent checks the contacts first.
+        assertEquals(AgentCommand.SendMessage("أحمد وداعة", "مرحبا", guessed = true), CommandParser.parse("أرسل لأحمد وداعة: مرحبا"))
         assertEquals(AgentCommand.Unknown, CommandParser.parse("أرسل لـ أ، ب، ج، د، هـ، و1: كثير"))
     }
 

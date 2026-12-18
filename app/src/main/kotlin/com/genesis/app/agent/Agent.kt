@@ -101,6 +101,8 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     var asked = false
     /** Tappable answers: (label shown, command sent when tapped). */
     val choices = mutableStateListOf<Pair<String, String>>()
+    /** How this request went inside, step by step: saved with the task history (its details page). */
+    val trace = com.genesis.extensions.TraceLog()
 }
 
 /**
@@ -219,6 +221,12 @@ class Agent(private val appContext: Context) {
         if (!switchNoted.add(from to to)) return
         main.post { items += ChatItem(nextId++, fromUser = false, text = "ℹ️ $from وصل حده المجاني أو تعطّل، فأكملتُ عبر $to تلقائياً.", status = Status.DONE) }
     }
+
+    /** "Groq openai/gpt-oss-120b" or "none": for the task history's details. */
+    private fun aiSummary(): String =
+        AiProvider.chain(secrets, appContext).filter { secrets.has(it.secret) }
+            .joinToString(" → ") { "${it.label} ${it.model(appContext)}" }
+            .ifEmpty { if (Prefs.keylessFallback(appContext)) "Pollinations (no key)" else "none" }
 
     fun submit(raw: String) = start(raw, scheduled = false)
 
@@ -343,6 +351,9 @@ class Agent(private val appContext: Context) {
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
         current = reply
+        reply.trace.add("start", "GENESIS ${com.genesis.app.BuildConfig.VERSION_NAME}; ai=${aiSummary()}; screen=${Prefs.screenControl(appContext)}" +
+            (if (scheduled) "; scheduled" else "") + (if (files.isNotEmpty()) "; files=${files.size}" else "") +
+            (Prefs.lastContact(appContext)?.let { "; last contact=$it" }.orEmpty()))
         job = scope.launch {
             try {
                 if (files.isNotEmpty()) sendFile(text, files, reply)
@@ -366,10 +377,18 @@ class Agent(private val appContext: Context) {
                     LessonStore.add(appContext, com.genesis.extensions.Lessons.fromFailure(text, com.genesis.extensions.Markdown.plain(reply.text)))
                 ChatHistory.save(appContext, items)
                 if (scheduled) Notices.scheduledDone(appContext, typed, com.genesis.extensions.Markdown.plain(reply.text), reply.status ?: Status.DONE)
+                val endStatus = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }
+                reply.steps.filter { it.kind != StepKind.THOUGHT }.takeIf { it.isNotEmpty() }?.let { st ->
+                    reply.trace.add("steps", st.joinToString(" → ") { "${it.label} (${it.state.name.lowercase()})" })
+                }
+                reply.trace.add("end", "${endStatus.name}: ${com.genesis.extensions.Markdown.plain(reply.text)}")
                 ActivityLog.add(appContext, ActivityEntry(
                     at = System.currentTimeMillis(), request = text,
-                    status = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }.name,
+                    status = endStatus.name,
                     result = reply.text, scheduled = scheduled,
+                    version = com.genesis.app.BuildConfig.VERSION_NAME,
+                    durationMs = reply.endedAt - reply.startedAt,
+                    trace = reply.trace.lines(),
                 ))
             }
         }
@@ -425,20 +444,30 @@ class Agent(private val appContext: Context) {
         // From the agent loop (tools == false), the model chose this command, maybe after reading someone
         // else's message, a web page or a connector result: anything that acts outside the app asks.
         val fromLoop = !tools
-        if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let { return schedule(it, reply, confirm = fromLoop) }
+        if (!scheduled) ScheduleParser.extract(text, ZonedDateTime.now())?.let {
+            reply.trace.add("route", "schedule: $it")
+            return schedule(it, reply, confirm = fromLoop)
+        }
         // Anything the offline parser is not sure of goes to the agent loop (it plans with the phone's
         // own commands, plus any connectors and skills), whenever the person added an AI key.
         // A short follow-up to a question the agent just asked ("كلام فقط", "نعم، رد لها") also goes back to it.
         if (tools && !GREETING.matches(text) && (plan || !offlineSure(text) || answersAgent(reply))) {
-            toolModel()?.let { return runWithTools(text, reply, it, plan) }
+            toolModel()?.let {
+                reply.trace.add("route", "agent loop (" + (if (plan) "plan mode" else if (answersAgent(reply)) "answers the agent's question" else "offline parser not sure") + ")")
+                return runWithTools(text, reply, it, plan)
+            }
+            reply.trace.add("route", "agent loop wanted, but no AI key")
         }
         val u = understand(text, reply)
+        reply.trace.add("understood", "${u.command} (sure=${u.sure})" + (u.error?.let { "; error: $it" }.orEmpty()))
         if (u.error != null) {
             reply.text = "${u.error}\nجرّب صيغة مثل: أرسل لأحمد: مرحبا"
             reply.status = Status.FAILED
             return
         }
-        val command = Followups.resolve(withAliases(u.command), Prefs.lastContact(appContext), Prefs.lastMessage(appContext)) ?: run {
+        val command = Followups.resolve(withAliases(u.command), Prefs.lastContact(appContext), Prefs.lastMessage(appContext))
+            ?.also { if (it != u.command) reply.trace.add("resolved", "$it (aliases, picked names, له/لها)") } ?: run {
+            reply.trace.add("resolved", "no contact to refer to")
             // "رد لها" with no contact handled yet: the chat itself may say who (the agent reads it).
             if (tools) toolModel()?.let { return runWithTools(text, reply, it) }
             reply.text = "لمن تقصد؟ لم أتعامل مع أحد بعد. اكتب الاسم، مثلاً: أرسل لأحمد: مرحبا"
@@ -811,6 +840,12 @@ class Agent(private val appContext: Context) {
             }
         }
         reply.progress = if (r.result == RunResult.SUCCESS) 1f else reply.progress
+        reply.trace.add("screen", "${task.name}: ${r.result} · ${r.summary}")
+        r.steps.forEach { st ->
+            reply.trace.add("ui", "${st.index + 1}. ${st.label}: ${st.outcome}" + (st.detail.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()) +
+                (st.matchStrategy?.let { " · found by $it" }.orEmpty()) + (if (st.attempts > 1) " · ${st.attempts} tries" else ""))
+        }
+        r.effects.forEach { e -> reply.trace.add("effect", "${e.description}: ${e.state}" + (e.note.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty())) }
         return r
     }
 
@@ -892,8 +927,11 @@ class Agent(private val appContext: Context) {
         reply.text = question
         reply.status = Status.NEEDS_YOU
         reply.approval = { ok -> answer.complete(ok) }
-        val ok = withTimeoutOrNull(120_000) { answer.await() } ?: false
+        reply.trace.add("ask", question)
+        val got = withTimeoutOrNull(120_000) { answer.await() }
+        val ok = got ?: false
         reply.approval = null
+        reply.trace.add("answer", if (got == null) "no answer in 2 minutes (= no)" else if (ok) "yes" else "no")
         return ok
     }
 
@@ -1178,7 +1216,7 @@ class Agent(private val appContext: Context) {
 
     private fun offlineSure(text: String): Boolean {
         val c = CommandParser.parse(text)
-        return c != AgentCommand.Unknown && (c as? AgentCommand.SendMessage)?.guessed != true
+        return CommandParser.sure(c)
     }
 
     /** The user's AI as a tool-calling model (same key and order as [model]). */
@@ -1244,8 +1282,10 @@ class Agent(private val appContext: Context) {
             // Its outcome goes back to the main reply; a separate bubble would read as a second answer,
             // like "which Osman?" left under a summary of the chat the agent already opened.
             val item = ChatItem(nextId++, fromUser = false, text = "…", status = Status.THINKING)
+            reply.trace.add("phone_command", cmd)
             handle(cmd, item, scheduled = false, tools = false)
             item.endedAt = System.currentTimeMillis()
+            item.trace.lines().forEach { line -> reply.trace.add("phone>" + line.substringAfter("[").substringBefore("]"), line.substringAfter("] ")) }
             withContext(Dispatchers.Main) {
                 items.remove(item)
                 pendingChoices += item.choices.filter { c -> pendingChoices.none { it.second == c.second } }
@@ -1277,12 +1317,15 @@ class Agent(private val appContext: Context) {
             if (goal.isEmpty()) return@operate ToolResult("goal is empty", isError = true)
             val events = object : PhoneDriver.Events {
                 override fun step(label: String) {
+                    reply.trace.add("operator", label)
                     main.post { reply.steps += StepLine(label, StepKind.ACTION).apply { state = StepState.RUNNING }; reply.text = "$label…" }
                 }
                 override fun stepDone(ok: Boolean) {
+                    if (!ok) reply.trace.add("operator", "step failed")
                     main.post { reply.steps.lastOrNull { it.kind == StepKind.ACTION && it.state == StepState.RUNNING }?.state = if (ok) StepState.DONE else StepState.FAILED }
                 }
                 override fun thought(text: String) {
+                    reply.trace.add("operator-thinks", text)
                     main.post { reply.steps += StepLine(text, StepKind.THOUGHT).apply { state = StepState.DONE } }
                 }
                 override fun stopped(): Boolean = stopRequested
@@ -1325,6 +1368,7 @@ class Agent(private val appContext: Context) {
                     ?: reply.steps.lastOrNull())?.state = if (ok) StepState.DONE else StepState.FAILED }
             }
             override fun stopped(): Boolean = stopRequested
+            override fun onTrace(tag: String, text: String) = reply.trace.add(tag, text)
 
             override suspend fun approve(tool: ToolSpec, args: JsonObject): Boolean {
                 val details = args.entries.joinToString("\n") { (k, v) -> "• $k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}".take(2_000) }

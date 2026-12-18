@@ -75,6 +75,13 @@ fun HistoryScreen(onBack: () -> Unit) {
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             if (entries.isNotEmpty()) {
                 Text(
+                    "مشاركة",
+                    color = Calm.Accent, fontSize = 13.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, Calm.Accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                        .clickable { shareRecent(context, shown, zone) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
                     if (confirmClear) "تأكيد المسح" else "مسح",
                     color = Calm.Danger, fontSize = 13.sp,
                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
@@ -145,13 +152,74 @@ private fun EntryCard(e: ActivityEntry, zone: ZoneId) {
             Spacer(Modifier.width(8.dp))
             Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
-            Text((if (e.scheduled) "⏰ " else "") + time, color = Calm.Muted, fontSize = 12.sp)
+            Text((if (e.scheduled) "⏰ " else "") + (if (e.trace.isNotEmpty() && !open) "التفاصيل ▾  " else "") + time, color = Calm.Muted, fontSize = 12.sp)
         }
         Text(e.request, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = if (open) 6 else 2, overflow = TextOverflow.Ellipsis)
-        if (open) MarkdownText(e.result, color = Calm.Muted, fontSize = 13)
-        else Text(
+        if (open) {
+            MarkdownText(e.result, color = Calm.Muted, fontSize = 13)
+            if (e.trace.isNotEmpty()) TraceDetails(e, zone)
+        } else Text(
             com.genesis.extensions.Markdown.plain(e.result), color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
 }
+
+/** What happened inside the task, line by line, with a button to copy it (to send to whoever fixes the app). */
+@Composable
+private fun TraceDetails(e: ActivityEntry, zone: ZoneId) {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Calm.Surface2).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("ماذا حدث بالتفصيل", color = Calm.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(
+                if (copied) "✓ نُسخ" else "نسخ",
+                color = Calm.Accent, fontSize = 13.sp,
+                modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, Calm.Accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    .clickable { copyText(context, "GENESIS", traceReport(e, zone)); copied = true }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                e.trace.forEach { line ->
+                    Text(
+                        line, color = Calm.Muted, fontSize = 11.sp, lineHeight = 15.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        style = androidx.compose.ui.text.TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun traceReport(e: ActivityEntry, zone: ZoneId): String = com.genesis.extensions.TraceLog.report(
+    at = Instant.ofEpochMilli(e.at).atZone(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+    version = e.version.ifBlank { "?" }, request = e.request, status = e.status, result = e.result,
+    durationMs = e.durationMs, trace = e.trace,
+)
+
+private fun copyText(context: android.content.Context, label: String, text: String) {
+    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+}
+
+/** The newest tasks with their details, as one text, to the share sheet (WhatsApp, Gmail, Telegram…). */
+private fun shareRecent(context: android.content.Context, entries: List<ActivityEntry>, zone: ZoneId) {
+    val text = entries.take(SHARE_COUNT).joinToString("\n\n────────\n\n") { traceReport(it, zone) }
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_SUBJECT, "سجل GENESIS")
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, "مشاركة السجل").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+private const val SHARE_COUNT = 15
