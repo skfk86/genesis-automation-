@@ -259,7 +259,7 @@ class Agent(private val appContext: Context) {
         val chain = AiProvider.chain(secrets, appContext).mapNotNull { p ->
             secrets.get(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
-                p.label to (if (p == AiProvider.CLAUDE) ClaudeModel(key, name) else GroqModel(key, name, p.endpoint!!, p.label))
+                p.label to (if (p == AiProvider.CLAUDE) ClaudeModel(key, name) else GroqModel(key, name, p.url(appContext) ?: return@mapNotNull null, p.label))
             }
         }.toMutableList()
         // No key at all, and the person turned on the keyless lane: short requests only.
@@ -1471,12 +1471,12 @@ class Agent(private val appContext: Context) {
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
                 when (p) {
                     AiProvider.CLAUDE -> AnthropicChat(key, name)
-                    AiProvider.GROQ -> OpenAiCompatChat(p.endpoint!!, key, name, p.label,
+                    AiProvider.GROQ -> OpenAiCompatChat(p.url(appContext)!!, key, name, p.label,
                         extra = if (name.startsWith("openai/gpt-oss")) buildJsonObject { put("reasoning_effort", "medium"); put("include_reasoning", false) }
                             else buildJsonObject { },
                         fallbackModels = com.genesis.extensions.ModelErrors.groqFallbacks(name),
                         vision = com.genesis.extensions.VisionModels.supports(name))
-                    else -> OpenAiCompatChat(p.endpoint!!, key, name, p.label,
+                    else -> OpenAiCompatChat(p.url(appContext) ?: return@mapNotNull null, key, name, p.label,
                         vision = com.genesis.extensions.VisionModels.supports(name))
                 }
             }
