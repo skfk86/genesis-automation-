@@ -1,5 +1,7 @@
 package com.genesis.fixture.whatsapp
 
+import com.whatsapp.R
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent

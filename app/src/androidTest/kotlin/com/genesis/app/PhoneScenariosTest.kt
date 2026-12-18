@@ -108,6 +108,9 @@ class PhoneScenariosTest {
         shell("pm clear $WA")
         shell("pm grant $WA android.permission.POST_NOTIFICATIONS")
         shell("cmd notification allow_listener $LISTENER")
+        if (agent.busy) agent.stop()
+        val idle = SystemClock.uptimeMillis() + 30_000
+        while (agent.busy && SystemClock.uptimeMillis() < idle) SystemClock.sleep(300)
         Engine.resetPacerForTest()
         agent.clearForTest()
         Prefs.setAutoApprove(ctx, false)
@@ -359,7 +362,10 @@ class PhoneScenariosTest {
             }
             val r = reply
             if (r == null) { fail("لم يظهر أي رد من GENESIS خلال ${timeoutMs / 1000} ثانية"); error("no reply") }
-            if (settled < 3) fail("المهمة لم تنته خلال ${timeoutMs / 1000} ثانية (الحالة: ${r.status})")
+            if (settled < 3) {
+                fail("المهمة لم تنته خلال ${timeoutMs / 1000} ثانية (الحالة: ${r.status})")
+                runCatching { device.dumpWindowHierarchy(File(dir, "stuck-screen.xml")) }
+            }
             replies += r
             openGenesis()
             SystemClock.sleep(600)
@@ -470,10 +476,12 @@ class PhoneScenariosTest {
                 .put("sent", JSONArray(sent().map { JSONObject().put("name", it.name).put("text", it.text).put("how", it.how) }))
                 .put("replies", JSONArray(replies.map { r ->
                     JSONObject().put("text", r.text).put("status", r.status?.name ?: "")
-                        .put("steps", JSONArray(r.steps.map { it.label }))
+                        .put("steps", JSONArray(r.steps.map { "${it.label} [${it.state}]" }))
                         .put("trace", JSONArray(r.trace.lines()))
                 }))
             File(dir, "result.json").writeText(json.toString(2))
+            // The engine's own step-by-step record (what it found, tried and why it stopped).
+            runCatching { File(dir, "engine.json").writeText(Engine.exportJson(ctx)) }
             // The app's own folder is removed if the app is uninstalled: keep a copy where adb pulls from.
             shell("mkdir -p /data/local/tmp/e2e")
             shell("cp -r ${dir.absolutePath} /data/local/tmp/e2e/")

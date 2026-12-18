@@ -8,7 +8,7 @@ plugins {
 // button turns into a microphone after sending, like WhatsApp), click-to-chat links, and
 // notifications with a reply box. Never shipped; real WhatsApp needs a real phone number.
 android {
-    namespace = "com.genesis.fixture.whatsapp"
+    namespace = "com.whatsapp"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

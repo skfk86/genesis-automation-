@@ -10,7 +10,7 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
-            android:name=".HomeActivity"
+            android:name="com.genesis.fixture.whatsapp.HomeActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
@@ -21,7 +21,7 @@
         </activity>
 
         <activity
-            android:name=".ConversationActivity"
+            android:name="com.genesis.fixture.whatsapp.ConversationActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <!-- WhatsApp's click-to-chat link: https://api.whatsapp.com/send?phone=...&text=... -->
@@ -41,11 +41,11 @@
 
         <!-- Test control from adb: incoming messages (as notifications) and reset. -->
         <receiver
-            android:name=".ControlReceiver"
+            android:name="com.genesis.fixture.whatsapp.ControlReceiver"
             android:exported="true" />
 
         <receiver
-            android:name=".ReplyReceiver"
+            android:name="com.genesis.fixture.whatsapp.ReplyReceiver"
             android:exported="false" />
     </application>
 </manifest>

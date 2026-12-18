@@ -34,6 +34,7 @@ grep -E "INSTRUMENTATION_STATUS: test=|INSTRUMENTATION_STATUS_CODE|OK \(|FAILURE
 mkdir -p e2e
 adb pull /data/local/tmp/e2e/. e2e/ > /dev/null || true
 adb logcat -d -s GenesisScenario:I GenesisE2E:I AndroidRuntime:E TestRunner:I > e2e/logcat.txt || true
+adb logcat -d > e2e/logcat-full.txt || true
 cp instrument.txt e2e/instrument.txt
 grep -c . e2e/logcat.txt > /dev/null || true
 ls e2e | head -40
