@@ -173,7 +173,18 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return NodeMapper.snapshot(root, dm.widthPixels, dm.heightPixels, System.currentTimeMillis())
     }
 
-    override suspend fun perform(op: UiOp): OpResult = when (op) {
+    override suspend fun perform(op: UiOp): OpResult {
+        // Any action of ours can reach the screen as a touch (a click may be played as one), so the
+        // floating panel's "the person touched the app" stop ignores touches around our own actions.
+        markOwnInput()
+        return try { performOp(op) } finally { markOwnInput() }
+    }
+
+    private fun markOwnInput(ms: Long = 2_000) {
+        ownGestureUntil = maxOf(ownGestureUntil, System.currentTimeMillis() + ms)
+    }
+
+    private suspend fun performOp(op: UiOp): OpResult = when (op) {
         is UiOp.Tap -> tap(op.target)
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
