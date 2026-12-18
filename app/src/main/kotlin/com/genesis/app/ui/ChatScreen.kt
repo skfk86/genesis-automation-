@@ -74,7 +74,7 @@ private val SUGGESTIONS = listOf(
 fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
-    LaunchedEffect(Unit) { while (true) { serviceOn = GenesisAccessibilityService.instance != null; delay(1500) } }
+    LaunchedEffect(Unit) { while (true) { serviceOn = GenesisAccessibilityService.instance != null; agent.permissionsChanged(); delay(1500) } }
     val listState = rememberLazyListState()
     LaunchedEffect(agent.items.size) { if (agent.items.isNotEmpty()) listState.animateScrollToItem(agent.items.size - 1) }
 

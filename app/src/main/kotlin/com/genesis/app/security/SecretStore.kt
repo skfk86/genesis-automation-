@@ -49,6 +49,13 @@ class SecretStore(context: Context) {
 
     fun has(name: String): Boolean = prefs.contains(name)
 
+    /**
+     * An API key as it must be sent in an HTTP header: keys pasted from a browser or a chat often carry
+     * an invisible character (a space, a line break, a direction mark) that the provider rejects with
+     * "Malformed authentication credential". Keys saved before this fix are cleaned when read.
+     */
+    fun apiKey(name: String): String? = get(name)?.let(::cleanKey)?.takeIf { it.isNotEmpty() }
+
     // Synchronized: two first-time callers must not each create a key (the second would replace
     // the first in the Keystore, and whatever the first encrypted could never be read again).
     private fun key(): SecretKey = lock.let { synchronized(it) { keyLocked() } }
@@ -68,6 +75,8 @@ class SecretStore(context: Context) {
     }
 
     companion object {
+        /** Keeps only the visible ASCII characters API keys are made of (no spaces, marks or line breaks). */
+        fun cleanKey(raw: String): String = raw.filter { it.code in 0x21..0x7E }
         private val lock = Any()
         const val CLAUDE_KEY = "claude_api_key"
         const val GROQ_KEY = "groq_api_key"

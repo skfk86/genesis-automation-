@@ -191,7 +191,7 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
     private var naturalFailed = false
     private fun natural(): NaturalVoice? {
         if (naturalFailed || Prefs.voiceEngine(context) != "natural") return null
-        val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY) ?: return null
+        val key = com.genesis.app.security.SecretStore(context).apiKey(com.genesis.app.security.SecretStore.GROQ_KEY) ?: return null
         return NaturalVoice(context, key, Prefs.voiceName(context))
     }
 

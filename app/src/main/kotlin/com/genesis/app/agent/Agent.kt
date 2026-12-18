@@ -196,13 +196,40 @@ class Agent(private val appContext: Context) {
 
     private fun model(job: String? = null): AiModel? =
         AiProvider.entries.firstNotNullOfOrNull { p ->
-            secrets.get(p.secret)?.let { key ->
+            secrets.apiKey(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
                 if (p == AiProvider.CLAUDE) ClaudeModel(key, name) else GroqModel(key, name, p.endpoint!!, p.label)
             }
         }
 
     fun submit(raw: String) = start(raw, scheduled = false)
+
+    /**
+     * Called every second or two by the chat: when the person turned on a permission an earlier reply
+     * asked for, that reply drops its button, says it is on, and the request continues by itself.
+     */
+    fun permissionsChanged() {
+        val waiting = items.filter { it.offerNotificationAccess || it.offerSetup }
+        if (waiting.isEmpty()) return
+        val notif = AutoReply.hasAccess(appContext)
+        val service = GenesisAccessibilityService.instance != null
+        var redo: ChatItem? = null
+        for (w in waiting) {
+            val granted = (w.offerNotificationAccess && notif) || (w.offerSetup && service)
+            if (!granted) continue
+            val what = if (w.offerNotificationAccess) "الوصول إلى الإشعارات" else "خدمة تسهيل الاستخدام"
+            w.offerNotificationAccess = false
+            w.offerSetup = false
+            w.status = Status.DONE
+            val fresh = w.retry != null && System.currentTimeMillis() - w.startedAt < 15 * 60_000L
+            w.text = "✓ تم تفعيل «$what»." + if (fresh) " أكمل طلبك الآن…" else ""
+            if (fresh) redo = w
+        }
+        val r = redo ?: return
+        val again = r.retry ?: return
+        r.retry = null
+        if (!busy && items.lastOrNull { !it.fromUser } === r) start(again, scheduled = false)
+    }
 
     /** A trigger fired ("when the charger is connected, …"): runs the owner's saved command once the screen is free. */
     fun runTriggered(t: com.genesis.extensions.Trigger, attempt: Int = 0) {
@@ -315,6 +342,8 @@ class Agent(private val appContext: Context) {
                 current = null
                 job = null
                 reply.endedAt = System.currentTimeMillis()
+                // A reply that waits for a permission continues by itself once it is on.
+                if ((reply.offerNotificationAccess || reply.offerSetup) && reply.retry == null) reply.retry = typed
                 if (reply.status == Status.FAILED && toolModel() != null)
                     LessonStore.add(appContext, com.genesis.extensions.Lessons.fromFailure(text, com.genesis.extensions.Markdown.plain(reply.text)))
                 ChatHistory.save(appContext, items)
@@ -423,7 +452,15 @@ class Agent(private val appContext: Context) {
             AgentCommand.Missed -> return missed(reply)
             is AgentCommand.SuggestReplies -> return suggest(command, reply)
             is AgentCommand.ReplyEmail -> return replyEmail(command, reply, autoOk)
-            is AgentCommand.AutoReplyStyle -> return replyStyle(command, reply)
+            is AgentCommand.AutoReplyStyle -> {
+                // "تكلم كأنك أنا" before any reply agent runs: keep the wish for the agent that starts next,
+                // and let the AI read the chat so far (it knows who the owner meant) instead of a dead end.
+                if (AutoReply.sessions(appContext).isEmpty()) {
+                    pendingStyle = command.instruction to System.currentTimeMillis()
+                    if (tools) toolModel()?.let { return runWithTools(text, reply, it) }
+                }
+                return replyStyle(command, reply)
+            }
             is AgentCommand.SendMedia -> return sendMedia(command, text, reply, autoOk)
             else -> Unit
         }
@@ -767,10 +804,17 @@ class Agent(private val appContext: Context) {
         }
     }
 
+    /** A reply style the owner gave before any reply agent ran: used by the next one started (10 min). */
+    private var pendingStyle: Pair<String, Long>? = null
+
     private fun replyStyle(c: AgentCommand.AutoReplyStyle, reply: ChatItem) {
         val s = AutoReply.setStyle(appContext, c.instruction)
         if (s == null) {
-            reply.text = "لا يوجد رد تلقائي يعمل الآن. ابدأه أولاً، مثلاً: رد على ${Prefs.lastContact(appContext) ?: "أحمد"} لمدة ساعة\nثم أخبرني كيف تريد الرد."
+            val last = Prefs.lastContact(appContext)
+            pendingStyle = c.instruction to System.currentTimeMillis()
+            reply.text = if (last != null) "سأرد بهذا الأسلوب. على من أرد؟ اضغط الاسم لأبدأ الرد التلقائي لمدة ساعة، أو اكتب: رد على الاسم لمدة ساعة."
+                else "سأرد بهذا الأسلوب. على من أرد؟ اكتب مثلاً: رد على أحمد لمدة ساعة"
+            last?.let { reply.choices += "رد على $it لمدة ساعة" to "رد على $it لمدة ساعة" }
             reply.status = Status.NEEDS_YOU
             return
         }
@@ -1014,7 +1058,9 @@ class Agent(private val appContext: Context) {
             return
         }
         val others = AutoReply.sessions(appContext).filter { it.contact != s.contact }
-        c.note?.let { AutoReply.setStyle(appContext, "$target: $it") }
+        val waitingStyle = pendingStyle?.takeIf { System.currentTimeMillis() - it.second < 10 * 60_000L }?.first
+        pendingStyle = null
+        (c.note ?: waitingStyle)?.let { AutoReply.setStyle(appContext, "$target: $it") }
         val ai = if (model() != null) "أكتب الردود بالذكاء الاصطناعي، قصيرة وبلا وعود" else "بدون مفتاح ذكاء اصطناعي سأرسل رداً واحداً ثابتاً: «${s.owner} مشغول الآن وسيرد عليك قريباً»"
         reply.text = "🤖 بدأ وكيل خاص بـ $target يرد عليه حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
             "• $ai${when (Prefs.replyMarker(appContext)) { AutoReply.MARK_PREFIX -> "، وتبدأ كل رسالة بـ «(رد آلي)»"; AutoReply.MARK_ROBOT -> "، وتنتهي كل رسالة بـ 🤖"; else -> "، بلا أي علامة" }}.\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\n• لتوجيهه: «رد على $target بأن …» أو اكتب تعليمتك واذكر اسمه.\nلإيقافه: أوقف الرد التلقائي على $target" +
@@ -1092,7 +1138,7 @@ class Agent(private val appContext: Context) {
     /** The user's AI as a tool-calling model (same key and order as [model]). */
     private fun toolModel(job: String? = null): ToolChatModel? =
         AiProvider.entries.firstNotNullOfOrNull { p ->
-            secrets.get(p.secret)?.let { key ->
+            secrets.apiKey(p.secret)?.let { key ->
                 val name = job?.let { Prefs.jobModel(appContext, it, p.name) } ?: p.model(appContext)
                 when (p) {
                     AiProvider.CLAUDE -> AnthropicChat(key, name)
@@ -1129,6 +1175,7 @@ class Agent(private val appContext: Context) {
      * commands (WhatsApp, email, "what did I miss"), which keep their own approvals and checks.
      */
     private suspend fun runWithTools(text: String, reply: ChatItem, ai: ToolChatModel, plan: Boolean = false) {
+        val pendingChoices = mutableListOf<Pair<String, String>>()
         reply.text = "أجهّز الأدوات…"
         reply.status = Status.WORKING
         val prep = StepLine("أجهّز الموصلات والمهارات", StepKind.THOUGHT).apply { state = StepState.RUNNING }
@@ -1139,16 +1186,25 @@ class Agent(private val appContext: Context) {
         val phone = BoundTool(PHONE_TOOL) phone@{ args ->
             val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (cmd.isEmpty()) return@phone ToolResult("command is empty", isError = true)
+            // Not shown on its own: only an approval question appears (askInApp adds it), then goes away.
+            // Its outcome goes back to the main reply; a separate bubble would read as a second answer,
+            // like "which Osman?" left under a summary of the chat the agent already opened.
             val item = ChatItem(nextId++, fromUser = false, text = "…", status = Status.THINKING)
-            withContext(Dispatchers.Main) { items += item }
             handle(cmd, item, scheduled = false, tools = false)
             item.endedAt = System.currentTimeMillis()
-            // Its outcome goes back to the main reply; a separate bubble would read as a second answer
-            // ("لم أفهم الطلب…" under a good reply). Keep it only when the person must pick something.
-            if (item.choices.isEmpty() && item.approval == null) withContext(Dispatchers.Main) { items.remove(item) }
+            withContext(Dispatchers.Main) {
+                items.remove(item)
+                pendingChoices += item.choices.filter { c -> pendingChoices.none { it.second == c.second } }
+                // A missing permission: the button goes on the main reply, which continues once it is on.
+                if (item.offerNotificationAccess) reply.offerNotificationAccess = true
+                if (item.offerSetup) reply.offerSetup = true
+                if (item.offerMediaAccess) { reply.offerMediaAccess = true; reply.retry = item.retry }
+            }
+            val options = item.choices.takeIf { it.isNotEmpty() }?.joinToString(" | ") { it.first }
             // The outcome can quote other people (chats, emails, notifications): hand it back as data, so
             // a planted "send this to…" inside a message is never read as an instruction.
-            ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text),
+            ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text) +
+                (options?.let { "\nMatching names (pick the one the owner already named in this conversation and call again with it; ask only if none fits): $it" }.orEmpty()),
                 isError = item.status == Status.FAILED)
         }
         // Official Android actions first (alarm, calendar, maps, YouTube, calls, settings…): no screen control.
@@ -1228,7 +1284,8 @@ class Agent(private val appContext: Context) {
             "add_calendar_event, navigate, show_on_map, youtube, open_link, dial, compose_sms, open_settings, flashlight, set_volume, " +
             "do_not_disturb) and the owner's connectors; (2) phone_command for WhatsApp, email and messages; " +
             (if (screen == "off") "screen control is switched OFF by the owner: if nothing else can do it, say so and suggest turning it on in Settings."
-             else "(3) operate_phone (screen control) ONLY when no tool above can do the job.")
+             else "(3) operate_phone (screen control) ONLY when no tool above can do the job.") +
+            (Prefs.lastContact(appContext)?.let { "\nThe person handled last (who «له/لها/معه/عليه/him/her» means unless the owner names someone else): $it." }.orEmpty())
         if (plan) {
             // Plan mode: write the plan, show it, and do nothing until the person says go.
             val step = StepLine("أكتب الخطة قبل أي تنفيذ", StepKind.THOUGHT).apply { state = StepState.RUNNING }
@@ -1260,7 +1317,10 @@ class Agent(private val appContext: Context) {
         }
         reply.text = result.text + if (errors.isNotEmpty()) "\n\n⚠️ موصلات لم تعمل الآن: ${errors.joinToString("؛ ")}" else ""
         reply.status = if (result.stopped) Status.STOPPED else Status.DONE
-        reply.asked = !result.stopped && result.text.trimEnd().let { it.endsWith("؟") || it.endsWith("?") }
+        reply.asked = !result.stopped && result.text.trimEnd().takeLast(160).let { it.contains('؟') || it.contains('?') }
+        // Names to pick from stay only when the answer still asks; after a done task they would read as a new question.
+        if (reply.asked && reply.choices.isEmpty()) reply.choices += pendingChoices.take(4)
+        if (reply.offerNotificationAccess || reply.offerSetup) reply.status = Status.NEEDS_YOU
     }
 
     /** Triggers ("when X happens, do Y") and saved routines, as tools of the agent loop. */
@@ -1358,7 +1418,9 @@ class Agent(private val appContext: Context) {
                 "start a reply agent for one person (each person gets their own agent, up to 5 at once: 'رد على أحمد لمدة ساعة'), steer it ('رد على أحمد بأني جاي بعد المغرب' while it runs), stop one ('أوقف الرد التلقائي على أحمد') or all ('أوقف الرد التلقائي'), reply to an email in the notifications ('رد على إيميل أحمد: نص'), " +
                 "send the newest photos, screenshots or videos from the phone's gallery to one WhatsApp chat ('أرسل آخر صورة لأحمد', " +
                 "'أرسل آخر 3 صور لأحمد: من الرحلة', 'أرسل آخر لقطة شاشة لأحمد', 'أرسل آخر فيديو لأحمد'; up to 10), " +
-                "open WhatsApp ('افتح واتساب'). GENESIS asks the user itself before sending. Returns the outcome.",
+                "open WhatsApp ('افتح واتساب'). GENESIS asks the user itself before sending. Returns the outcome. " +
+                "«واصل معه / رد عليه إذا كتب / خليك معاه» means start a reply agent for that person, not read the chat again. " +
+                "Use the full name the owner already chose in this conversation; never ask again who they meant.",
             inputSchema = buildJsonObject {
                 put("type", "object")
                 putJsonObject("properties") { putJsonObject("command") { put("type", "string"); put("description", "One Arabic command") } }

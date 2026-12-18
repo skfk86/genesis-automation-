@@ -469,7 +469,7 @@ private fun VoiceCard() {
             }
         }
         if (engine == "natural") Pill(testing ?: "▶ جرّب الصوت") {
-            val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY)
+            val key = com.genesis.app.security.SecretStore(context).apiKey(com.genesis.app.security.SecretStore.GROQ_KEY)
             if (key == null) { testing = "أضف مفتاح Groq أولاً"; return@Pill }
             testing = "أتكلم…"
             scope.launch {
