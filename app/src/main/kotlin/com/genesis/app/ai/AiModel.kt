@@ -189,13 +189,13 @@ abstract class PromptedModel : AiModel {
     }
 }
 
-class ClaudeModel(private val apiKey: String) : PromptedModel() {
+class ClaudeModel(private val apiKey: String, private val model: String = MODEL) : PromptedModel() {
 
     private val client by lazy { AnthropicOkHttpClient.builder().apiKey(apiKey).build() }
 
     override suspend fun ask(system: String, user: String, maxTokens: Long, json: Boolean): String = withContext(Dispatchers.IO) {
         val params = MessageCreateParams.builder()
-            .model(MODEL)
+            .model(model)
             .maxTokens(maxTokens)
             .system(system)
             .addUserMessage(user)

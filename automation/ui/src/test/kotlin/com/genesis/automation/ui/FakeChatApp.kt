@@ -78,7 +78,7 @@ class FakeChatApp(
                     draft = ""
                 }
             }
-            is UiOp.Scroll, UiOp.Back -> Unit
+            is UiOp.Scroll, UiOp.Back, UiOp.Home, is UiOp.ImeEnter -> Unit
         }
         return OpResult(true)
     }

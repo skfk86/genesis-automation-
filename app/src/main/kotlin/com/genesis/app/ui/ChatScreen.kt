@@ -140,7 +140,17 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         // Input: one rounded field; the mic records right here (words appear in the box as you speak).
         val ctx = androidx.compose.ui.platform.LocalContext.current
         val voice = remember { VoiceInput(ctx.applicationContext) }
-        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { voice.stop() } }
+        val talk = remember { VoiceChat(ctx.applicationContext, agent) }
+        val talkScope = androidx.compose.runtime.rememberCoroutineScope()
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { voice.stop(); talk.release() } }
+        val askTalkMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (ok) talk.start(talkScope) else android.widget.Toast.makeText(ctx, "بدون إذن الميكروفون لا أستطيع سماعك", android.widget.Toast.LENGTH_LONG).show()
+        }
+        fun talkPressed() {
+            voice.stop()
+            if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) talk.start(talkScope)
+            else askTalkMic.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
         fun listen() = voice.start(input) { input = it }
         val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             if (ok) listen() else android.widget.Toast.makeText(ctx, "بدون إذن الميكروفون لا أستطيع سماعك", android.widget.Toast.LENGTH_LONG).show()
@@ -160,6 +170,13 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED -> listen()
                 else -> askMic.launch(android.Manifest.permission.RECORD_AUDIO)
             }
+        }
+        talk.note?.let { err ->
+            Text(err, color = Calm.Amber, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 26.dp, end = 26.dp, bottom = 6.dp))
+        }
+        if (talk.active) {
+            VoicePanel(talk, busy = agent.busy, onStopTask = { agent.stop() }, onEnd = { talk.stop() })
+            return@Column
         }
         voice.error?.let { err ->
             Text(err, color = Calm.Amber, fontSize = 12.sp, modifier = Modifier.padding(start = 26.dp, end = 26.dp, bottom = 6.dp))
@@ -236,6 +253,11 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                     Glyph(AppIcons.SEND, Calm.OnAccent, 20.dp, Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f })
                 }
                 else -> {
+                    if (!voice.listening) Box(
+                        Modifier.size(42.dp).clip(CircleShape).clickable { talkPressed() }
+                            .semantics { contentDescription = "محادثة صوتية مباشرة" },
+                        contentAlignment = Alignment.Center,
+                    ) { Glyph(AppIcons.WAVE, Calm.Accent, 22.dp) }
                     val ring by androidx.compose.animation.core.animateFloatAsState(if (voice.listening) 1f + voice.level * 0.35f else 1f, label = "mic")
                     Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
                         if (voice.listening) Box(Modifier.size(42.dp).scale(ring).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.22f)))
@@ -253,6 +275,48 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 }
             }
         }
+    }
+}
+
+/** The input bar while talking: one pulsing circle, what is happening, and end. */
+@Composable
+private fun VoicePanel(talk: VoiceChat, busy: Boolean, onStopTask: () -> Unit, onEnd: () -> Unit) {
+    val ring by androidx.compose.animation.core.animateFloatAsState(
+        when (talk.phase) { VoiceChat.Phase.LISTENING -> 1f + talk.level * 0.45f; VoiceChat.Phase.SPEAKING -> 1.18f; else -> 1f }, label = "talk")
+    Column(
+        Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth()
+            .background(Calm.Surface2, RoundedCornerShape(26.dp)).border(1.dp, Calm.Accent.copy(alpha = 0.6f), RoundedCornerShape(26.dp))
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(64.dp).scale(ring).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.2f)))
+            Box(Modifier.size(48.dp).clip(CircleShape).background(Calm.Accent), contentAlignment = Alignment.Center) {
+                Glyph(if (talk.phase == VoiceChat.Phase.LISTENING) AppIcons.MIC else AppIcons.WAVE, Calm.OnAccent, 24.dp)
+            }
+        }
+        Text(
+            when (talk.phase) {
+                VoiceChat.Phase.LISTENING -> talk.heard.ifBlank { "أستمع… تكلّم الآن" }
+                VoiceChat.Phase.SPEAKING -> "أرد عليك…"
+                else -> if (busy) "أعمل على طلبك…" else "لحظة…"
+            },
+            color = if (talk.phase == VoiceChat.Phase.LISTENING && talk.heard.isNotBlank()) Calm.Text else Calm.Muted,
+            fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (busy) Box(
+                Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                    .clickable(onClick = onStopTask).padding(horizontal = 16.dp, vertical = 8.dp),
+            ) { Text("■ أوقف المهمة", color = Calm.Danger, fontSize = 13.sp) }
+            Box(
+                Modifier.clip(RoundedCornerShape(18.dp)).background(Calm.Accent.copy(alpha = 0.14f))
+                    .clickable(onClick = onEnd).padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "إنهاء المحادثة الصوتية" },
+            ) { Text("إنهاء المحادثة", color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+        }
+        Text("قل «خلاص» للإنهاء", color = Calm.Muted, fontSize = 11.sp)
     }
 }
 

@@ -36,6 +36,8 @@ data class UiElement(
     val focused: Boolean = false,
     val password: Boolean = false,
     val depth: Int = 0,
+    /** On/off state of a switch or checkbox; null when the element cannot be checked. */
+    val checked: Boolean? = null,
 ) {
     /** Text shown to the user, never the content of a password field. */
     val visibleLabel: String?

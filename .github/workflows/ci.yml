@@ -54,7 +54,7 @@ jobs:
           GENESIS_KEYSTORE_PASSWORD: ${{ secrets.GENESIS_KEYSTORE_PASSWORD }}
           GENESIS_KEY_ALIAS: ${{ secrets.GENESIS_KEY_ALIAS }}
           GENESIS_KEY_PASSWORD: ${{ secrets.GENESIS_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :fixtures:chat:assembleDebug -Pgenesis.requireAndroid=true
+        run: ./gradlew :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest :fixtures:chat:assembleDebug -Pgenesis.requireAndroid=true
 
       - name: Android lint
         run: ./gradlew :app:lintDebug -Pgenesis.requireAndroid=true
@@ -80,6 +80,7 @@ jobs:
           name: genesis-prototype-apk
           path: |
             app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/debug/version-code.txt
             app/build/outputs/apk/debug/version-name.txt
             fixtures/chat/build/outputs/apk/debug/chat-debug.apk
@@ -138,10 +139,12 @@ jobs:
 
   publish-prototype:
     # After the emulator tests pass, publish the prototype APK as a pre-release so it can be
-    # downloaded directly on a phone. Debug-signed; for testing only.
+    # downloaded directly on a phone and by the in-app updater. Release build, stable key.
     runs-on: ubuntu-latest
     needs: [build, emulator]
-    if: github.event_name == 'push'
+    # Only `main` reaches people's phones (the in-app updater reads this release). Work branches
+    # (claude/**) still build and run every test, but publish nothing until they are merged into main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
     steps:
@@ -155,7 +158,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          cp "$(find apk -name app-debug.apk | head -1)" genesis.apk
+          # The release build: not debuggable, signed with the stable key.
+          cp "$(find apk -name app-release.apk | head -1)" genesis.apk
           cp "$(find apk -name chat-debug.apk | head -1)" genesis-test-chat.apk
           sha=$(sha256sum genesis.apk | cut -d' ' -f1)
           sha2=$(sha256sum genesis-test-chat.apk | cut -d' ' -f1)

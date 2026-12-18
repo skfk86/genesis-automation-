@@ -347,6 +347,16 @@ internal class Overlays(private val context: Context) {
         return runCatching { wm.updateViewLayout(v, lp) }.isSuccess
     }
 
+    /**
+     * Hides the curtain (or panel) for a moment without ending the task, so the person can use the
+     * app underneath themselves (type a password), then shows it again.
+     */
+    fun setCurtainHidden(hidden: Boolean) {
+        val v = curtain ?: return
+        v.visibility = if (hidden) View.GONE else View.VISIBLE
+        setCurtainPassThrough(hidden)
+    }
+
     fun hideCurtain() {
         ticker.removeCallbacks(tick)
         stepRows = mutableListOf()
@@ -366,7 +376,17 @@ internal class Overlays(private val context: Context) {
 
     // ---- approval ----
 
-    fun showApproval(title: String, app: String, content: String, onDecision: (Boolean) -> Unit) {
+    fun showApproval(
+        title: String,
+        app: String,
+        content: String,
+        yes: String = "نعم، أرسل",
+        no: String = "لا، لا ترسل",
+        header: String = "قبل أن أرسل · $app",
+        note: String = "لن يُرسل شيء قبل أن تضغط «$yes»",
+        atTop: Boolean = false,
+        onDecision: (Boolean) -> Unit,
+    ) {
         hideApproval()
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -375,20 +395,20 @@ internal class Overlays(private val context: Context) {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             isClickable = true
         }
-        card.addView(text("قبل أن أرسل · $app", 13f, AMBER, regular))
-        card.addView(text("$title؟", 22f, TEXT, semibold).apply { setPadding(0, dp(8), 0, dp(16)) })
+        card.addView(text(header, 13f, AMBER, regular))
+        card.addView(text(title, 22f, TEXT, semibold).apply { setPadding(0, dp(8), 0, dp(16)) })
         val body = text("«$content»", 18f, TEXT, regular).apply {
             setPadding(dp(18), dp(16), dp(18), dp(16))
             background = rounded(SURFACE_2, dp(20).toFloat())
             textDirection = View.TEXT_DIRECTION_ANY_RTL
             setLineSpacing(0f, 1.3f)
         }
-        card.addView(ScrollView(context).apply { addView(body) },
+        if (content.isNotEmpty()) card.addView(ScrollView(context).apply { addView(body) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        card.addView(text("لن يُرسل شيء قبل أن تضغط «نعم، أرسل»", 12f, MUTED, regular).apply { setPadding(0, dp(12), 0, dp(16)) })
-        card.addView(button("نعم، أرسل", ACCENT, ON_ACCENT) { hideApproval(); onDecision(true) },
+        card.addView(text(note, 12f, MUTED, regular).apply { setPadding(0, dp(12), 0, dp(16)) })
+        card.addView(button(yes, ACCENT, ON_ACCENT) { hideApproval(); onDecision(true) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
-        card.addView(button("لا، لا ترسل", SURFACE_2, TEXT) { hideApproval(); onDecision(false) },
+        card.addView(button(no, SURFACE_2, TEXT) { hideApproval(); onDecision(false) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(10) })
 
         val lp = WindowManager.LayoutParams(
@@ -400,9 +420,10 @@ internal class Overlays(private val context: Context) {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.BOTTOM
+            // At the top when the person must type in the app below (the keyboard opens at the bottom).
+            gravity = if (atTop) Gravity.TOP else Gravity.BOTTOM
             x = 0
-            y = dp(24)
+            y = dp(if (atTop) 40 else 24)
             horizontalMargin = 0.04f
         }
         wm.addView(card, lp)

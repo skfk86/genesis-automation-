@@ -54,11 +54,13 @@ import com.genesis.app.ai.AiModel
 import com.genesis.app.security.SecretStore
 import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.horizontalScroll
 
 /** The parts of Settings. The main page is a short list; each part opens on its own page. */
 private enum class SettingsPage(val title: String) {
     PERMISSIONS("الأذونات"), AI("الذكاء الاصطناعي"), SENDING("الإرسال والموافقة"), AUTO_REPLY("وكلاء الرد"),
-    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ABOUT("حول GENESIS"),
+    AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ROUTINES("الروتينات والمحفّزات"), MEMORY("الذاكرة"), ABOUT("حول GENESIS"),
 }
 
 @Composable
@@ -138,6 +140,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     val counts = listOf(Prefs.commands(context).size to "أوامر", Prefs.aliases(context).size to "أسماء", Scheduler.all(context).size to "مجدولة")
                     NavRow(AppIcons.CLOCK, 0xFF6EA8FE.toColorLong(), "الاختصارات والمهام",
                         counts.joinToString(" · ") { (n, l) -> "$n $l" }) { page = SettingsPage.SHORTCUTS }
+                    NavDivider()
+                    NavRow(AppIcons.SPARKLES, 0xFF8BD8A8.toColorLong(), "الروتينات والمحفّزات",
+                        "${com.genesis.app.agent.RoutineStore.all(context).size} روتين · ${com.genesis.app.agent.TriggerStore.all(context).size} محفّز") { page = SettingsPage.ROUTINES }
+                    NavDivider()
+                    NavRow(AppIcons.INFO, 0xFFB49CFF.toColorLong(), "الذاكرة",
+                        "${com.genesis.app.agent.MemoryStore.all(context).size} معلومة طلبتَ أن أتذكرها") { page = SettingsPage.MEMORY }
                 }
 
                 GroupLabel("التطبيق")
@@ -150,14 +158,19 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                     SettingsPage.PERMISSIONS -> PermissionsPage(serviceOn, notifOn, contactsOn, onOpenSetup) {
                         askContacts.launch(android.Manifest.permission.READ_CONTACTS)
                     }
-                    SettingsPage.AI -> Card {
-                        StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
-                        AiKeySection(onChanged = { provider = AiProvider.active(store) })
+                    SettingsPage.AI -> {
+                        Card {
+                            StatusChip(provider != null, provider?.let { "${it.label}: المفتاح محفوظ ومشفّر على الهاتف" } ?: "غير مضاف (الأوامر الأساسية تعمل بدونه)")
+                            AiKeySection(onChanged = { provider = AiProvider.active(store) })
+                        }
+                        provider?.let { JobModelsCard(it) }
                     }
                     SettingsPage.SENDING -> SendingPage()
                     SettingsPage.AUTO_REPLY -> AutoReplyPage()
                     SettingsPage.AGENT -> AgentPage()
                     SettingsPage.SHORTCUTS -> ShortcutsPage()
+                    SettingsPage.ROUTINES -> RoutinesPage()
+                    SettingsPage.MEMORY -> MemoryPage()
                     SettingsPage.ABOUT -> AboutPage()
                 }
             }
@@ -195,6 +208,115 @@ private fun SendingPage() {
             else "تظهر لك الرسالة والمستلم قبل كل إرسال، ولا يُرسل شيء إلا بعد «نعم، أرسل». (موصى به)",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
         )
+    }
+}
+
+/** A lighter model of the same provider for using apps, and for replies and summaries. */
+@Composable
+private fun JobModelsCard(provider: AiProvider) {
+    val context = LocalContext.current
+    val hints = when (provider) {
+        AiProvider.GROQ -> listOf("openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+        AiProvider.CLAUDE -> listOf("claude-sonnet-5-5", "claude-haiku-5-5")
+        AiProvider.GEMINI -> listOf("gemini-2.5-flash-lite")
+        else -> emptyList()
+    }
+    Card {
+        Text("نموذج لكل مهمة", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        PageHint("اتركه فارغاً لاستعمال النموذج الرئيسي (${provider.model(context)}). نموذج أخف لتشغيل التطبيقات أو للردود يجعلها أسرع وأرخص، وفي Groq لكل نموذج حدّ استخدام مستقل، فيتضاعف الاستخدام المجاني.")
+        listOf(com.genesis.app.agent.Agent.JOB_PHONE to "تشغيل التطبيقات", com.genesis.app.agent.Agent.JOB_REPLY to "الردود الآلية والملخّصات").forEach { (job, title) ->
+            var value by remember(provider) { mutableStateOf(Prefs.jobModel(context, job, provider.name).orEmpty()) }
+            Text(title, color = Calm.Muted, fontSize = 13.sp)
+            InputBox(value, "مثلاً: ${hints.firstOrNull() ?: provider.model(context)}", title) { value = it.take(80); Prefs.setJobModel(context, job, provider.name, value) }
+            if (hints.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                hints.forEach { h -> Pill(h) { value = h; Prefs.setJobModel(context, job, provider.name, h) } }
+                if (value.isNotEmpty()) Pill("الرئيسي", danger = true) { value = ""; Prefs.setJobModel(context, job, provider.name, "") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryPage() {
+    val context = LocalContext.current
+    var facts by remember { mutableStateOf(com.genesis.app.agent.MemoryStore.all(context)) }
+    Card {
+        if (facts.isEmpty()) {
+            PageHint("لا شيء في ذاكرتي بعد. اكتب في المحادثة مثلاً:\nتذكّر أن أحمد هو أخي ورقمه في الواتساب باسم حمادة\nتذكّر أني أفضّل الردود القصيرة\nأستعمل هذه المعلومات متى احتجتها، ولا أرسلها لأحد، ولا تستطيع أن تأمرني بإرسال أو حذف.")
+        }
+        facts.sortedByDescending { it.createdAt }.forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    f.about?.let { Text(it, color = Calm.Accent, fontSize = 12.sp) }
+                    Text(f.text, color = Calm.Text, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+                Pill("انسَ", danger = true) { com.genesis.app.agent.MemoryStore.delete(context, f.id); facts = com.genesis.app.agent.MemoryStore.all(context) }
+            }
+        }
+    }
+    var lessons by remember { mutableStateOf(com.genesis.app.agent.LessonStore.all(context)) }
+    Card {
+        Text("دروس من الأخطاء", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("حين تفشل مهمة أو تصحّحني («لا، قصدي…») أكتب درساً، وأقرؤه قبل الطلبات المشابهة حتى لا أكرر الخطأ.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        lessons.sortedByDescending { it.createdAt }.forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(f.text, Modifier.weight(1f), color = Calm.Text, fontSize = 13.sp, lineHeight = 19.sp)
+                Pill("احذف", danger = true) { com.genesis.app.agent.LessonStore.delete(context, f.id); lessons = com.genesis.app.agent.LessonStore.all(context) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutinesPage() {
+    val context = LocalContext.current
+    var routines by remember { mutableStateOf(com.genesis.app.agent.RoutineStore.all(context)) }
+    var triggers by remember { mutableStateOf(com.genesis.app.agent.TriggerStore.all(context)) }
+    Card {
+        Text("الروتينات", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (routines.isEmpty()) {
+            PageHint("الروتين مهمة نجحت مرة فحفظتُها، فأعيدها بعد ذلك بلا ذكاء اصطناعي: أسرع ومجانية. بعد أي مهمة ناجحة على الهاتف اضغط «💾 احفظها كروتين»، ثم اكتب مثلاً: شغّل روتين الوضع الليلي")
+        }
+        routines.forEach { r ->
+            Column(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔁 ${r.name}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Pill("حذف", danger = true) { com.genesis.app.agent.RoutineStore.delete(context, r.name); routines = com.genesis.app.agent.RoutineStore.all(context) }
+                }
+                Text("${r.steps.size} خطوات · نُفّذ ${r.runs} مرة", color = Calm.Muted, fontSize = 12.sp)
+            }
+        }
+    }
+    Card {
+        Text("المحفّزات", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (triggers.isEmpty()) {
+            PageHint("المحفّز يشغّل أمراً من أوامرك وحده عندما يحدث شيء. اكتب في المحادثة مثلاً:\nلما أوصل الشاحن شغّل الواي فاي\nلما تجيني رسالة واتساب من المدير فعّل الصوت\nلما تضعف البطارية فعّل توفير الطاقة")
+        }
+        triggers.forEach { t ->
+            Column(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("⚡ ${t.describe()}", color = if (t.enabled) Calm.Text else Calm.Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(if (t.enabled) "إيقاف مؤقت" else "تشغيل") {
+                        com.genesis.app.agent.TriggerStore.setEnabled(context, t.id, !t.enabled); triggers = com.genesis.app.agent.TriggerStore.all(context)
+                    }
+                    Pill("حذف", danger = true) { com.genesis.app.agent.TriggerStore.delete(context, t.id); triggers = com.genesis.app.agent.TriggerStore.all(context) }
+                }
+            }
+        }
+        PageHint("المحفّزات تحتاج إذن قراءة الإشعارات، وتعمل والشاشة مفتوحة القفل. لا يُنفّذ إلا كلامك المحفوظ، ولا يُقرأ نص الإشعار كأمر أبداً. وكل خطوة حساسة تسألك قبل تنفيذها.")
     }
 }
 
@@ -265,6 +387,23 @@ private fun AgentPage() {
         )
     }
     Card {
+        Text("التحكم بالشاشة (احتياط)", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        var screen by remember { mutableStateOf(Prefs.screenControl(context)) }
+        val modes = listOf("off", "ask", "on")
+        Segmented(listOf("متوقف", "اسألني", "مسموح"), modes.indexOf(screen).coerceAtLeast(1)) { i ->
+            screen = modes[i]; Prefs.setScreenControl(context, screen)
+        }
+        Text(
+            "يعمل الوكيل أولاً بأوامر أندرويد الرسمية (منبه، تقويم، خرائط، يوتيوب، اتصال، إعدادات) وبالإضافات. " +
+                when (screen) {
+                    "off" -> "التحكم بالشاشة مطفأ: إن لم توجد طريقة رسمية يخبرك بذلك ولا يلمس شيئاً."
+                    "on" -> "إن لم توجد طريقة رسمية يتحكم بالشاشة مباشرة، وتبقى الموافقة قبل أي إرسال أو حذف."
+                    else -> "إن لم توجد طريقة رسمية يسألك أولاً قبل أن يتحكم بالشاشة."
+                },
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
         Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         var workView by remember { mutableStateOf(Prefs.workView(context)) }
         Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
@@ -295,6 +434,49 @@ private fun AgentPage() {
             )
         }
         Text("${instructions.length} / 1500", color = Calm.Muted, fontSize = 11.sp)
+    }
+    VoiceCard()
+}
+
+/** The voice of the live conversation: natural (Groq Orpheus) or the phone's own, which voice, how fast. */
+@Composable
+private fun VoiceCard() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var engine by remember { mutableStateOf(Prefs.voiceEngine(context)) }
+    var name by remember { mutableStateOf(Prefs.voiceName(context)) }
+    var rate by remember { mutableStateOf(Prefs.voiceRate(context)) }
+    var testing by remember { mutableStateOf<String?>(null) }
+    Card {
+        Text("صوت المحادثة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Segmented(listOf("طبيعي (Groq)", "صوت الهاتف"), if (engine == "natural") 0 else 1) { i ->
+            engine = if (i == 0) "natural" else "phone"; Prefs.setVoiceEngine(context, engine)
+        }
+        if (engine == "natural") {
+            Text("صوت بشري طبيعي بلهجة خليجية من نموذج Orpheus مفتوح المصدر، عبر مفتاح Groq نفسه وبلا تكلفة إضافية في الخطة المجانية.",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NaturalVoice.VOICES.forEach { (id, label) ->
+                    Pill(if (id == name) "✓ $label" else label) { name = id; Prefs.setVoiceName(context, id) }
+                }
+            }
+        } else {
+            Text("صوت الهاتف يعمل بلا إنترنت، ويحتاج صوتاً عربياً مثبتاً في إعدادات «تحويل النص إلى كلام».",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            val rates = listOf(0.85f, 1.0f, 1.2f)
+            Segmented(listOf("بطيء", "عادي", "سريع"), rates.indexOfFirst { kotlin.math.abs(it - rate) < 0.01f }.coerceAtLeast(1)) { i ->
+                rate = rates[i]; Prefs.setVoiceRate(context, rate)
+            }
+        }
+        if (engine == "natural") Pill(testing ?: "▶ جرّب الصوت") {
+            val key = com.genesis.app.security.SecretStore(context).get(com.genesis.app.security.SecretStore.GROQ_KEY)
+            if (key == null) { testing = "أضف مفتاح Groq أولاً"; return@Pill }
+            testing = "أتكلم…"
+            scope.launch {
+                testing = try { NaturalVoice(context, key, name).speak("أهلاً، أنا جينيسيس. قل لي ماذا تريد، وأنا أنفّذه لك."); null }
+                    catch (e: NaturalVoice.VoiceException) { e.userMessage }
+            }
+        }
     }
 }
 

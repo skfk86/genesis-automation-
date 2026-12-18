@@ -234,7 +234,7 @@ object AutoReply {
         update(context, contact) { it.copy(lastHandled = newest, matchedName = it.matchedName ?: title) }
         val rt = rt(session)
         scope.launch {
-            val ai = Agent.get(context).aiModel()
+            val ai = Agent.get(context).aiModel(Agent.JOB_REPLY)
             val text = if (ai != null) {
                 runCatching { ai.autoReply(session.owner, title, rt.history.toList(), session.style?.ifBlank { null } /* never the owner's private memory: this text answers someone else */, com.genesis.app.ui.Prefs.replyDialect(context)) }
                     .onFailure { e -> Agent.get(context).log("لم يعمل الذكاء الاصطناعي في الرد التلقائي: ${(e as? com.genesis.app.ai.AiException)?.userMessage ?: e.javaClass.simpleName}", failed = true) }
@@ -275,12 +275,13 @@ object AutoReply {
 
 /** Android delivers WhatsApp notifications here once the user grants "notification access". */
 class GenesisNotificationListener : NotificationListenerService() {
-    override fun onListenerConnected() { instance = this }
-    override fun onListenerDisconnected() { if (instance === this) instance = null }
-    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onListenerConnected() { instance = this; runCatching { com.genesis.app.agent.TriggerHub.start(applicationContext) } }
+    override fun onListenerDisconnected() { if (instance === this) instance = null; runCatching { com.genesis.app.agent.TriggerHub.stop(applicationContext) } }
+    override fun onDestroy() { if (instance === this) instance = null; runCatching { com.genesis.app.agent.TriggerHub.stop(applicationContext) }; super.onDestroy() }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         runCatching { AutoReply.onNotification(applicationContext, sbn) }
+        runCatching { com.genesis.app.agent.TriggerHub.onNotification(applicationContext, sbn) }
     }
 
     companion object {
