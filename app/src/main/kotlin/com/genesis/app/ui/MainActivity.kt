@@ -67,6 +67,9 @@ internal object Prefs {
     /** Dialect of AI auto-replies: Sudanese by default (the owner's own), plain Arabic, or the contact's. */
     fun replyDialect(c: Context) = p(c).getString("reply_dialect", null) ?: com.genesis.app.ai.AiModel.DIALECT_SUDANESE
     fun setReplyDialect(c: Context, d: String) = p(c).edit().putString("reply_dialect", d).apply()
+    /** Auto-reply marker: "prefix" = (رد آلي) at the start, "robot" = 🤖 at the end, "none" (owner's choice, 2026-12-18). */
+    fun replyMarker(c: Context) = p(c).getString("reply_marker", null) ?: com.genesis.app.autoreply.AutoReply.MARK_NONE
+    fun setReplyMarker(c: Context, m: String) = p(c).edit().putString("reply_marker", m).apply()
     /** The model chosen for an AI provider (by enum name); null = its default. */
     fun aiModel(c: Context, provider: String): String? = p(c).getString("ai_model_$provider", null)?.takeIf { it.isNotBlank() }
     fun setAiModel(c: Context, provider: String, model: String) = p(c).edit().putString("ai_model_$provider", model.trim()).apply()
@@ -75,6 +78,9 @@ internal object Prefs {
     fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
     fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
     fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
+    /** How a task shows while it drives another app: "curtain" (covers the screen, default: owner chose it 2026-12-18) or "panel" (floating card). */
+    fun workView(c: Context) = p(c).getString("work_view", null) ?: "curtain"
+    fun setWorkView(c: Context, v: String) = p(c).edit().putString("work_view", v).apply()
     fun setPlanMode(c: Context, on: Boolean) = p(c).edit().putBoolean("plan_mode", on).apply()
     /** Standing instructions the agent follows every time (like OpenCode's AGENTS.md). */
     fun instructions(c: Context): String = p(c).getString("instructions", null).orEmpty()

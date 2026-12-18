@@ -192,6 +192,116 @@ internal class Overlays(private val context: Context) {
         ticker.post(tick)
     }
 
+    /**
+     * The floating panel (default): a compact card at the top of the screen, like the chat's thinking
+     * view, while the app stays visible underneath and the rest of the screen stays free. Shows the
+     * task, the step running now, progress, a "steps" toggle for the full list, and stop.
+     * A touch anywhere outside the panel calls [onOutsideTouch] (the service stops the task, unless
+     * the touch is one of our own gestures).
+     */
+    fun showPanel(title: String, goal: String?, steps: List<String>, onStop: () -> Unit, onOutsideTouch: () -> Unit) {
+        if (curtain != null) return
+        startedAt = System.currentTimeMillis()
+        val root = object : LinearLayout(context) {
+            override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+                if (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) { onOutsideTouch(); return false }
+                return super.onTouchEvent(event)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                setColor(PANEL); cornerRadius = dp(24).toFloat(); setStroke(dp(1), BORDER)
+            }
+            elevation = dp(12).toFloat()
+            isClickable = true
+        }
+        // Header: core, name + timer, stop.
+        val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val core = CoreView(context)
+        header.addView(core, LinearLayout.LayoutParams(dp(34), dp(34)))
+        val names = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(10), 0) }
+        names.addView(text(goal?.takeIf { it.isNotBlank() } ?: title, 14f, TEXT, medium).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_ANY_RTL
+        })
+        elapsedText = text("يعمل الآن", 11f, ACCENT, regular)
+        names.addView(elapsedText)
+        header.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(text("■ إيقاف", 13f, Color.WHITE, semibold).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = rounded(STOP, dp(18).toFloat())
+            contentDescription = "أوقف الآن"
+            isClickable = true; isFocusable = true
+            setOnClickListener { onStop() }
+        })
+        root.addView(header)
+
+        // Progress and the step running now.
+        val track = FrameLayout(context).apply { background = rounded(SURFACE_2, dp(2).toFloat()) }
+        val fill = View(context).apply { background = rounded(ACCENT, dp(2).toFloat()); pivotX = 0f }
+        track.addView(fill, FrameLayout.LayoutParams(0, dp(3), Gravity.START))
+        root.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)).apply { topMargin = dp(12) })
+        progressTrack = track; progressFill = fill
+
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
+        stepText = text("أبدأ…", 13f, TEXT, regular).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        row.addView(stepText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        counterText = text("", 12f, MUTED, regular)
+        row.addView(counterText)
+        val toggle = text("  الخطوات ▾", 12f, ACCENT, medium).apply { isClickable = true; contentDescription = "عرض الخطوات" }
+        row.addView(toggle)
+        root.addView(row)
+
+        // Full step list, folded by default (like the chat's thinking panel).
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(0, dp(6), 0, 0) }
+        root.addView(list)
+        stepList = list
+        stepRows = mutableListOf()
+        steps.forEach { addStepRow(it) }
+        toggle.setOnClickListener {
+            val open = list.visibility != View.VISIBLE
+            list.visibility = if (open) View.VISIBLE else View.GONE
+            toggle.text = if (open) "  إخفاء ▴" else "  الخطوات ▾"
+        }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP
+            // Clear of the status bar, with side margins so it reads as a floating card.
+            y = dp(36)
+            horizontalMargin = 0.03f
+        }
+        wm.addView(root, lp)
+        curtain = root
+        curtainParams = lp
+        compact = true
+        orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1200
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { a ->
+                val v = a.animatedValue as Float
+                core.phase = v; core.invalidate()
+                stepRows.forEach { (dot, _) -> if (dot.state == StepDot.RUNNING) { dot.phase = v; dot.invalidate() } }
+            }
+            start()
+        }
+        ticker.post(tick)
+    }
+
+    /** True while the floating panel (not the full curtain) is up. */
+    var compact = false
+        private set
+
     private fun addStepRow(label: String) {
         val list = stepList ?: return
         val row = LinearLayout(context).apply {
@@ -216,6 +326,7 @@ internal class Overlays(private val context: Context) {
             tv.setTextColor(if (i <= index) TEXT else MUTED)
             tv.typeface = if (i == index) medium else regular
         }
+        if (compact) stepText?.text = step
         val n = maxOf(total, stepRows.size)
         counterText?.text = if (n > 0) "${arabicDigits(index + 1)} / ${arabicDigits(n)}" else ""
         val track = progressTrack
@@ -248,6 +359,7 @@ internal class Overlays(private val context: Context) {
         curtain?.let { runCatching { wm.removeView(it) } }
         curtain = null
         curtainParams = null
+        compact = false
         stepText = null
         counterText = null
     }
@@ -391,6 +503,7 @@ internal class Overlays(private val context: Context) {
         val BORDER = Color.parseColor("#FF34312D")
         val CURTAIN = Color.parseColor("#FF0E0D0C") // fully opaque: nothing of the app shows through
         val SURFACE = Color.parseColor("#FF1B1A18")
+        val PANEL = Color.parseColor("#F21B1A18") // almost opaque card, floating over the app
         val SURFACE_2 = Color.parseColor("#FF262421")
         val TEXT = Color.parseColor("#FFF4F1EC")
         val MUTED = Color.parseColor("#FFB3ADA3")

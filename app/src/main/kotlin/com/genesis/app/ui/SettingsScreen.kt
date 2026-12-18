@@ -57,7 +57,7 @@ import kotlinx.coroutines.delay
 
 /** The parts of Settings. The main page is a short list; each part opens on its own page. */
 private enum class SettingsPage(val title: String) {
-    PERMISSIONS("الأذونات"), AI("الذكاء الاصطناعي"), SENDING("الإرسال والموافقة"), AUTO_REPLY("الرد التلقائي"),
+    PERMISSIONS("الأذونات"), AI("الذكاء الاصطناعي"), SENDING("الإرسال والموافقة"), AUTO_REPLY("وكلاء الرد"),
     AGENT("طريقة عمل الوكيل"), SHORTCUTS("الاختصارات والمهام"), ABOUT("حول GENESIS"),
 }
 
@@ -126,12 +126,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
 
                 GroupLabel("الوكيل")
                 NavGroup {
-                    val session = AutoReply.current(context)
-                    NavRow(AppIcons.glyphs.getValue("communication").first, Calm.Accent, "الرد التلقائي",
-                        session?.let { "يعمل: ${it.matchedName ?: it.contact}" } ?: "متوقف") { page = SettingsPage.AUTO_REPLY }
+                    val agents = AutoReply.sessions(context)
+                    NavRow(AppIcons.glyphs.getValue("communication").first, Calm.Accent, "وكلاء الرد",
+                        if (agents.isEmpty()) "متوقف" else "${agents.size} يعمل الآن: " + agents.joinToString("، ") { it.matchedName ?: it.contact }) { page = SettingsPage.AUTO_REPLY }
                     NavDivider()
                     NavRow(AppIcons.TUNE, 0xFFF5C26B.toColorLong(), "طريقة عمل الوكيل",
-                        listOf(if (Prefs.planMode(context)) "الخطة أولاً" else "تنفيذ مباشر", if (Prefs.webTools(context)) "بحث الإنترنت مفعّل" else "بلا بحث").joinToString(" · ")) {
+                        listOf(if (Prefs.planMode(context)) "الخطة أولاً" else "تنفيذ مباشر", if (Prefs.workView(context) == "curtain") "غطاء كامل" else "نافذة عائمة", if (Prefs.webTools(context)) "بحث" else "بلا بحث").joinToString(" · ")) {
                         page = SettingsPage.AGENT
                     }
                     NavDivider()
@@ -201,17 +201,32 @@ private fun SendingPage() {
 @Composable
 private fun AutoReplyPage() {
     val context = LocalContext.current
-    var session by remember { mutableStateOf(AutoReply.current(context)) }
+    var agents by remember { mutableStateOf(AutoReply.sessions(context)) }
+    LaunchedEffect(Unit) { while (true) { delay(5_000); agents = AutoReply.sessions(context) } }
     var owner by remember { mutableStateOf(Prefs.ownerName(context).takeIf { it != "صاحب الرقم" }.orEmpty()) }
     Card {
-        val s = session
-        if (s != null) {
-            StatusChip(true, "يعمل: ${s.matchedName ?: s.contact} حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies}")
-            s.style?.let { Text("الأسلوب: «$it»", color = Calm.Muted, fontSize = 13.sp) }
-            Pill("إيقاف الآن", danger = true) { AutoReply.stop(context); session = null }
+        if (agents.isEmpty()) {
+            StatusChip(false, "لا يعمل أي وكيل الآن", neutral = true)
+            Text(
+                "لكل شخص وكيل خاص يرد عليه بسياق محادثته (حتى ${AutoReply.MAX_AGENTS} أشخاص معاً). اكتب في المحادثة مثلاً:\nرد على سناء لمدة ساعة\nثم وجّهه: رد على سناء بأني بجيها بعد المغرب",
+                color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+            )
         } else {
-            StatusChip(false, "متوقف", neutral = true)
-            Text("اكتب في المحادثة مثلاً: رد على أحمد لمدة ساعة\nثم: رد له بشكل طبيعي وكأنك أنا", color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp)
+            StatusChip(true, "${agents.size} ${if (agents.size == 1) "وكيل يعمل" else "وكلاء يعملون"} الآن")
+            agents.forEach { s ->
+                Column(
+                    Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🤖 ${s.matchedName ?: s.contact}", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Pill("إيقاف", danger = true) { AutoReply.stop(context, s.contact); agents = AutoReply.sessions(context) }
+                    }
+                    Text("حتى ${Scheduler.describe(s.endMillis)} · ${s.sent} من ${s.maxReplies} ردود", color = Calm.Muted, fontSize = 12.sp)
+                    s.style?.let { Text("تعليماته: «$it»", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+                }
+            }
+            if (agents.size > 1) Pill("إيقاف الكل", danger = true) { AutoReply.stop(context); agents = emptyList() }
         }
     }
     Card {
@@ -224,7 +239,13 @@ private fun AutoReplyPage() {
         Segmented(listOf("سودانية", "فصحى", "مثل الطرف الآخر"), dialects.indexOf(dialect).coerceAtLeast(0)) { i ->
             dialect = dialects[i]; Prefs.setReplyDialect(context, dialect)
         }
-        Text("كل رد يبدأ بـ «(رد آلي)» ليعرف الطرف الآخر.", color = Calm.Muted, fontSize = 12.sp)
+        Divider()
+        Text("علامة الرد الآلي", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        val marks = listOf(AutoReply.MARK_NONE, AutoReply.MARK_ROBOT, AutoReply.MARK_PREFIX)
+        var mark by remember { mutableStateOf(Prefs.replyMarker(context)) }
+        Segmented(listOf("بدون", "🤖 بالنهاية", "(رد آلي)"), marks.indexOf(mark).coerceAtLeast(0)) { i ->
+            mark = marks[i]; Prefs.setReplyMarker(context, mark)
+        }
     }
 }
 
@@ -240,6 +261,18 @@ private fun AgentPage() {
         Text(
             if (planMode) "يكتب الوكيل خطة مرقّمة ولا ينفّذ شيئاً حتى تضغط «نفّذ الخطة»."
             else "ينفّذ مباشرة، وتبقى الموافقة قبل أي إرسال أو تعديل. لخطة لمرة واحدة اكتب: /خطة ثم طلبك.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
+        Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        var workView by remember { mutableStateOf(Prefs.workView(context)) }
+        Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
+            workView = if (i == 1) "curtain" else "panel"; Prefs.setWorkView(context, workView)
+        }
+        Text(
+            if (workView == "curtain") "يُغطّى الهاتف أثناء التنفيذ حتى لا تلمس شيئاً بالخطأ."
+            else "ترى واتساب يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
         )
     }

@@ -91,8 +91,19 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         curtainCheck = "unchecked"
         taskActive = true
         watchKeys(true)
-        overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
+        if (com.genesis.app.ui.Prefs.workView(this@GenesisAccessibilityService) == "curtain") {
+            overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
+        } else {
+            overlays.showPanel(title, goal, steps, onStop = { stopSignal.stop("stop button") }, onOutsideTouch = {
+                // The person touched the app while we work: stop rather than fight over the screen.
+                // Our own taps also count as "outside", so ignore touches while a gesture of ours plays.
+                if (System.currentTimeMillis() > ownGestureUntil) stopSignal.stop("touched the screen")
+            })
+        }
     }
+
+    /** Until when touches on the screen are our own gesture, not the person. */
+    @Volatile private var ownGestureUntil = 0L
 
     /** The volume-down stop key is watched only while a task runs, not all day (battery and privacy). */
     private fun watchKeys(on: Boolean) {
@@ -162,7 +173,18 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return NodeMapper.snapshot(root, dm.widthPixels, dm.heightPixels, System.currentTimeMillis())
     }
 
-    override suspend fun perform(op: UiOp): OpResult = when (op) {
+    override suspend fun perform(op: UiOp): OpResult {
+        // Any action of ours can reach the screen as a touch (a click may be played as one), so the
+        // floating panel's "the person touched the app" stop ignores touches around our own actions.
+        markOwnInput()
+        return try { performOp(op) } finally { markOwnInput() }
+    }
+
+    private fun markOwnInput(ms: Long = 2_000) {
+        ownGestureUntil = maxOf(ownGestureUntil, System.currentTimeMillis() + ms)
+    }
+
+    private suspend fun performOp(op: UiOp): OpResult = when (op) {
         is UiOp.Tap -> tap(op.target)
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
@@ -260,6 +282,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     private suspend fun gesture(path: Path, durationMs: Long): Boolean {
         // The curtain absorbs touches; let our own gesture through to the app underneath.
         // The window manager applies the change asynchronously: give it a moment before the gesture.
+        ownGestureUntil = System.currentTimeMillis() + durationMs + PASS_THROUGH_SETTLE_MS + 1500
         val changed = withContext(Dispatchers.Main) { overlays.setCurtainPassThrough(true) }
         if (changed) delay(PASS_THROUGH_SETTLE_MS)
         val ok = withContext(Dispatchers.Main) {
@@ -274,6 +297,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         }
         delay(100)
         withContext(Dispatchers.Main) { overlays.setCurtainPassThrough(false) }
+        ownGestureUntil = System.currentTimeMillis() + 600
         return ok
     }
 

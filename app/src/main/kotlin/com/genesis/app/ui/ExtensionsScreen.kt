@@ -89,7 +89,16 @@ private object Connecting {
         status[entry.id] = true to if (auth == AuthKind.OAUTH) "أكمل الدخول في المتصفح، ثم ارجع إلى GENESIS…" else "أتصل…"
         scope.launch {
             try {
-                if (auth == AuthKind.OAUTH) {
+                if (auth == AuthKind.OAUTH && entry.id == "github") {
+                    ExtensionStore.signInGitHub(c, config) { code, url ->
+                        // The code is copied, so on GitHub's page it is just paste and Authorize.
+                        val clip = c.getSystemService(android.content.ClipboardManager::class.java)
+                        runCatching { clip?.setPrimaryClip(android.content.ClipData.newPlainText("GitHub", code)) }
+                        status[entry.id] = true to "رمزك: $code (نسخته لك)\nالصقه في صفحة GitHub التي فُتحت ثم اضغط Continue وAuthorize، وارجع هنا."
+                        open(c, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                    bringBack(c)
+                } else if (auth == AuthKind.OAUTH) {
                     ExtensionStore.signIn(c, config) { url -> open(c, Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     bringBack(c)
                 } else {

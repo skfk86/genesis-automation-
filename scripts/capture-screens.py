@@ -197,7 +197,7 @@ def main():
     # Settings and the screens it opens.
     tap("الإعدادات", exact=True, required=True)
     scroll_shots("settings", pages=3)
-    for k, part in enumerate(["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "الرد التلقائي", "طريقة عمل الوكيل", "الاختصارات والمهام", "حول والتحديثات"], 1):
+    for k, part in enumerate(["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "وكلاء الرد", "طريقة عمل الوكيل", "الاختصارات والمهام", "حول والتحديثات"], 1):
         if tap(part, exact=True):
             scroll_shots(f"settings-page{k}", pages=3)
             back()

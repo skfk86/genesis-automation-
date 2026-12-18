@@ -50,14 +50,23 @@ object WhatsAppRecipes {
      * The distinct names on the search results screen that contain [name] (for "which one?").
      * Short, non-editable texts only, so message previews and the search field are left out.
      */
-    fun candidateNames(screen: ScreenSnapshot, name: String, max: Int = 5): List<String> =
-        screen.elements.asSequence()
-            .filter { !it.editable }
-            .mapNotNull { it.text?.trim() }
+    fun candidateNames(screen: ScreenSnapshot, name: String, max: Int = 5): List<String> {
+        val texts = screen.elements.filter { !it.editable && it.text != null }
+        // WhatsApp marks the contact name in each result row; when those ids are there, trust only them,
+        // so message previews ("Meta AI: …", "من Meta AI") never turn into fake people.
+        val named = texts.filter { it.resourceId?.contains("contact_name") == true || it.resourceId?.endsWith("/conversations_row_contact_name") == true }
+        val pool = (named.ifEmpty { texts.filter { it.resourceId?.contains("message") != true } })
+        return pool.asSequence()
+            .mapNotNull { it.text?.trim()?.trimEnd(':', '：')?.trim() }
             .filter { it.contains(name) && it.length <= 40 && '\n' !in it }
+            .filter { t -> PREVIEW_PREFIXES.none { t.startsWith(it) } }
             .distinct()
             .take(max)
             .toList()
+    }
+
+    /** Words WhatsApp puts before a name in previews and system lines, never part of a contact name. */
+    private val PREVIEW_PREFIXES = listOf("من ", "إلى ", "الى ", "أنت:", "You:", "From ", "To ")
 
     /** The open conversation shows [name] in its title bar. */
     fun conversationTitle(name: String) = Selector(

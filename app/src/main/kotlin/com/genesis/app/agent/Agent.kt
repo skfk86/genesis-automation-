@@ -395,7 +395,7 @@ class Agent(private val appContext: Context) {
             reply.status = Status.NEEDS_YOU
             return
         }
-        if (command is AgentCommand.AutoReply || command == AgentCommand.StopAutoReply) return autoReply(command, reply)
+        if (command is AgentCommand.AutoReply || command == AgentCommand.StopAutoReply || command is AgentCommand.StopAutoReplyFor) return autoReply(command, reply)
         val pkg = whatsAppPackage()
         if (pkg == null) {
             reply.text = "واتساب غير مثبّت على هذا الهاتف."
@@ -415,7 +415,7 @@ class Agent(private val appContext: Context) {
             is AgentCommand.SendMany -> sendMany(command, pkg, reply, autoOk)
             is AgentCommand.ReadChat -> read(command, pkg, reply)
             AgentCommand.OpenWhatsApp -> open(pkg, reply)
-            is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.Chat, AgentCommand.Unknown,
+            is AgentCommand.AutoReply, AgentCommand.StopAutoReply, is AgentCommand.StopAutoReplyFor, is AgentCommand.Chat, AgentCommand.Unknown,
             AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle -> Unit
         }
     }
@@ -848,9 +848,16 @@ class Agent(private val appContext: Context) {
     }
 
     private fun autoReply(command: AgentCommand, reply: ChatItem) {
-        if (command == AgentCommand.StopAutoReply) {
-            val s = AutoReply.stop(appContext)
-            reply.text = if (s == null) "لا يوجد رد تلقائي يعمل الآن." else "أوقفتُ الرد التلقائي على ${s.matchedName ?: s.contact}. أرسلتُ ${s.sent} ${if (s.sent == 1) "رد" else "ردود"}."
+        if (command == AgentCommand.StopAutoReply || command is AgentCommand.StopAutoReplyFor) {
+            val who = (command as? AgentCommand.StopAutoReplyFor)?.contact
+            val gone = AutoReply.stop(appContext, who)
+            reply.text = when {
+                gone.isEmpty() && who != null -> "لا يوجد وكيل رد يعمل مع «$who»." +
+                    AutoReply.sessions(appContext).takeIf { it.isNotEmpty() }?.let { l -> " الوكلاء العاملون الآن: ${l.joinToString("، ") { it.matchedName ?: it.contact }}." }.orEmpty()
+                gone.isEmpty() -> "لا يوجد وكيل رد يعمل الآن."
+                else -> gone.joinToString("\n") { s -> "أوقفتُ وكيل الرد على ${s.matchedName ?: s.contact} (أرسل ${s.sent} ${if (s.sent == 1) "رد" else "ردود"})." } +
+                    AutoReply.sessions(appContext).takeIf { it.isNotEmpty() }?.let { l -> "\nما زال يعمل: ${l.joinToString("، ") { it.matchedName ?: it.contact }}." }.orEmpty()
+            }
             reply.status = Status.DONE
             return
         }
@@ -872,10 +879,18 @@ class Agent(private val appContext: Context) {
             reply.status = Status.NEEDS_YOU
             return
         } else c.contact
-        val s = AutoReply.start(appContext, target, c.minutes, Prefs.ownerName(appContext))
+        val s = AutoReply.start(appContext, target, c.minutes, Prefs.ownerName(appContext)) ?: run {
+            val l = AutoReply.sessions(appContext)
+            reply.text = "يعمل الآن ${l.size} وكلاء رد (الحد الأقصى ${AutoReply.MAX_AGENTS}): ${l.joinToString("، ") { it.matchedName ?: it.contact }}.\nأوقف واحداً أولاً، مثلاً: أوقف الرد التلقائي على ${l.first().matchedName ?: l.first().contact}"
+            reply.status = Status.NEEDS_YOU
+            return
+        }
+        val others = AutoReply.sessions(appContext).filter { it.contact != s.contact }
+        c.note?.let { AutoReply.setStyle(appContext, "$target: $it") }
         val ai = if (model() != null) "أكتب الردود بالذكاء الاصطناعي، قصيرة وبلا وعود" else "بدون مفتاح ذكاء اصطناعي سأرسل رداً واحداً ثابتاً: «${s.owner} مشغول الآن وسيرد عليك قريباً»"
-        reply.text = "بدأ الرد التلقائي على $target حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
-            "• $ai، وتبدأ كل رسالة بـ «(رد آلي)».\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\nللإيقاف اكتب: أوقف الرد التلقائي"
+        reply.text = "🤖 بدأ وكيل خاص بـ $target يرد عليه حتى ${Scheduler.describe(s.endMillis)} (حد أقصى ${s.maxReplies} ردود).\n" +
+            "• $ai${when (Prefs.replyMarker(appContext)) { AutoReply.MARK_PREFIX -> "، وتبدأ كل رسالة بـ «(رد آلي)»"; AutoReply.MARK_ROBOT -> "، وتنتهي كل رسالة بـ 🤖"; else -> "، بلا أي علامة" }}.\n• أرد من الإشعار نفسه، فلا يتحرك شيء على الشاشة.\n• يتوقف تلقائياً إذا رددتَ أنت بنفسك.\n• لتوجيهه: «رد على $target بأن …» أو اكتب تعليمتك واذكر اسمه.\nلإيقافه: أوقف الرد التلقائي على $target" +
+            if (others.isNotEmpty()) "\n\nوكلاء آخرون يعملون الآن: ${others.joinToString("، ") { it.matchedName ?: it.contact }}." else ""
         reply.status = Status.DONE
     }
 
@@ -911,7 +926,8 @@ class Agent(private val appContext: Context) {
         is AgentCommand.SendMessage -> "أرسل لـ ${c.contact}: «${c.message}»"
         is AgentCommand.ReadChat -> "أقرأ محادثة ${c.contact}"
         is AgentCommand.AutoReply -> "أبدأ الرد التلقائي على ${c.contact} لمدة ${c.minutes} دقيقة"
-        AgentCommand.StopAutoReply -> "أوقف الرد التلقائي"
+        AgentCommand.StopAutoReply -> "أوقف كل وكلاء الرد"
+        is AgentCommand.StopAutoReplyFor -> "أوقف وكيل الرد على ${c.contact}"
         is AgentCommand.SendMany -> "أرسل «${c.message}» إلى ${c.contacts.joinToString("، ")}"
         AgentCommand.Missed -> "ألخص لك الرسائل الجديدة"
         is AgentCommand.ReplyEmail -> "أرد على إيميل ${c.from}: «${c.message}»"
@@ -984,6 +1000,9 @@ class Agent(private val appContext: Context) {
             withContext(Dispatchers.Main) { items += item }
             handle(cmd, item, scheduled = false, tools = false)
             item.endedAt = System.currentTimeMillis()
+            // Its outcome goes back to the main reply; a separate bubble would read as a second answer
+            // ("لم أفهم الطلب…" under a good reply). Keep it only when the person must pick something.
+            if (item.choices.isEmpty() && item.approval == null) withContext(Dispatchers.Main) { items.remove(item) }
             // The outcome can quote other people (chats, emails, notifications): hand it back as data, so
             // a planted "send this to…" inside a message is never read as an instruction.
             ToolResult("${item.status ?: Status.DONE}:\n" + AgentGuard.asData("الهاتف · قد يحوي رسائل من أشخاص آخرين", item.text),
@@ -1062,7 +1081,7 @@ class Agent(private val appContext: Context) {
             description = "Do one thing on this phone with GENESIS's own engine, written as ONE Arabic command the way the user " +
                 "would type it. Supported: send a WhatsApp message ('أرسل لأحمد: نص الرسالة'), read or summarise a chat " +
                 "('اقرأ محادثة أحمد'), unread messages and emails ('ماذا فاتني؟'), suggest replies ('اقترح ردوداً على أحمد'), " +
-                "auto-reply for a while ('رد على أحمد لمدة ساعة'), reply to an email in the notifications ('رد على إيميل أحمد: نص'), " +
+                "start a reply agent for one person (each person gets their own agent, up to 5 at once: 'رد على أحمد لمدة ساعة'), steer it ('رد على أحمد بأني جاي بعد المغرب' while it runs), stop one ('أوقف الرد التلقائي على أحمد') or all ('أوقف الرد التلقائي'), reply to an email in the notifications ('رد على إيميل أحمد: نص'), " +
                 "open WhatsApp ('افتح واتساب'). GENESIS asks the user itself before sending. Returns the outcome.",
             inputSchema = buildJsonObject {
                 put("type", "object")

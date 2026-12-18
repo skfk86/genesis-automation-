@@ -98,6 +98,19 @@ object ExtensionStore {
         }
     }
 
+    /**
+     * One-tap GitHub: GitHub has no self-registration for apps, so it uses the device flow.
+     * [showCode] gets the short code to paste on github.com/login/device (the page opens next).
+     */
+    suspend fun signInGitHub(c: Context, config: ConnectorConfig, showCode: (code: String, url: String) -> Unit) {
+        val flow = com.genesis.extensions.GitHubDeviceFlow(com.genesis.extensions.Catalog.GITHUB_CLIENT_ID)
+        val code = flow.start()
+        showCode(code.userCode, code.verificationUri)
+        val tokens = flow.await(code, config.url)
+        put(c, config.copy(auth = AuthKind.OAUTH), key = null)
+        saveTokens(c, config.id, tokens)
+    }
+
     // ---- Library ----
 
     /** Library skills already added (their ids). */

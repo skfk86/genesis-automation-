@@ -30,6 +30,12 @@ object ContactsLookup {
         val wanted = normalize(name)
         if (wanted.isEmpty()) return null
         val rows = runCatching { query(context) }.getOrNull() ?: return null
+        return pickFrom(rows, wanted)
+            // Arabic drops the alef after «ل»: «للحاج» is «ل + الحاج», so «لحاج» may really be «الحاج».
+            ?: if (wanted.startsWith("ل")) pickFrom(rows, "ا$wanted") else null
+    }
+
+    private fun pickFrom(rows: List<Match>, wanted: String): Match? {
         val exact = rows.filter { normalize(it.name) == wanted }
         val pick = exact.ifEmpty { rows.filter { normalize(it.name).startsWith("$wanted ") } }
         val byName = pick.groupBy { it.name }
