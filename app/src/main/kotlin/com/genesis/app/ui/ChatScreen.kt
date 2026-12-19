@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.sp
 import com.genesis.app.agent.Agent
 import com.genesis.app.agent.ChatItem
 import com.genesis.app.agent.Status
-import com.genesis.app.service.GenesisAccessibilityService
 import kotlinx.coroutines.delay
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -79,8 +78,8 @@ private fun suggestions(last: String?): List<String> = buildList {
 @Composable
 fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit) {
     var input by remember { mutableStateOf("") }
-    var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
-    LaunchedEffect(Unit) { while (true) { serviceOn = GenesisAccessibilityService.instance != null; agent.permissionsChanged(); delay(1500) } }
+    var aiOn by remember { mutableStateOf(agent.hasAi()) }
+    LaunchedEffect(Unit) { while (true) { aiOn = agent.hasAi(); agent.permissionsChanged(); delay(1500) } }
     // One list per chat: reusing it across chats let the old chat's rows and their move animation
     // draw on top of the new chat's (two chats overlapping after a switch).
     val listState = remember(agent.chatVersion) { androidx.compose.foundation.lazy.LazyListState() }
@@ -104,9 +103,10 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("GENESIS", color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
             Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(8.dp).background(if (serviceOn) Calm.Online else Calm.Danger, CircleShape))
+            // GENESIS is a general agent: the header says whether its AI is ready, not which app it serves.
+            Box(Modifier.size(8.dp).background(if (aiOn) Calm.Online else Calm.Amber, CircleShape))
             Spacer(Modifier.width(6.dp))
-            Text(if (serviceOn) "واتساب" else "غير مفعّل", color = Calm.Muted, fontSize = 12.sp)
+            Text(if (aiOn) "وكيل ذكي" else "بدون ذكاء اصطناعي", color = Calm.Muted, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             HeaderButton(AppIcons.NEW_CHAT, "دردشة جديدة") {
                 if (!agent.newChat()) android.widget.Toast.makeText(headerCtx, "انتظر حتى تنتهي المهمة الحالية أو أوقفها", android.widget.Toast.LENGTH_SHORT).show()
@@ -120,22 +120,8 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
 
         UpdateBanner(onOpen = onOpenSettings)
 
-        // The service can be switched off by the phone itself (Xiaomi does this to save battery): say so plainly.
-        if (!serviceOn) {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Calm.Amber.copy(alpha = 0.10f)).border(1.dp, Calm.Amber.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenSetup).padding(horizontal = 14.dp, vertical = 11.dp)
-                    .semantics { contentDescription = "شغّل خدمة GENESIS" },
-            ) {
-                Text("خدمة GENESIS متوقفة", color = Calm.Amber, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    "أقدر أفتح التطبيقات وأنفّذ الأوامر الرسمية، لكن ما أقدر أشتغل جوه التطبيقات. اضغط هنا وشغّلها. " +
-                        "في هواتف شاومي: خلّي بطارية GENESIS «بلا قيود» وفعّل «التشغيل التلقائي» عشان الهاتف ما يوقفها تاني.",
-                    color = Calm.Muted, fontSize = 12.sp, lineHeight = 19.sp,
-                )
-            }
-        }
+        // No standing warning about the screen service: most requests work without it, and a request that
+        // needs it says so in its answer, with a «الإعداد» button (Xiaomi tips are on the setup screen).
 
         if (agent.items.isEmpty()) {
             EmptyState(Modifier.weight(1f))
