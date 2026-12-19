@@ -107,6 +107,9 @@ internal object Prefs {
     fun setScreenControl(c: Context, v: String) = p(c).edit().putString("screen_control", v).apply()
     fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
     fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
+    /** Send a small picture of the screen to AI models that can see pictures (Gemini, Claude…). */
+    fun screenVision(c: Context) = p(c).getBoolean("screen_vision", true)
+    fun setScreenVision(c: Context, on: Boolean) = p(c).edit().putBoolean("screen_vision", on).apply()
     fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
     /** How a task shows while it drives another app: "curtain" (covers the screen, default: owner chose it 2026-12-18) or "panel" (floating card). */
     fun workView(c: Context) = p(c).getString("work_view", null) ?: "curtain"

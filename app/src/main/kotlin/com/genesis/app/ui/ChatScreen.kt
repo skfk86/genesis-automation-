@@ -353,6 +353,7 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
         Orb(32.dp, active = working)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlanCard(item)
             if (item.steps.isNotEmpty() || working) ThinkingPanel(item)
             MarkdownText(item.text, color = statusColor(item.status))
             if (working && item.approval == null) {

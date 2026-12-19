@@ -305,6 +305,45 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return false
     }
 
+    /**
+     * A small JPEG of the app GENESIS is driving, for AI models that can see pictures. Only the
+     * app's own window is captured (Android 14+), so GENESIS's curtain and cards are never in it.
+     * Returns null on older Android, on a locked phone, or when the app forbids screenshots.
+     */
+    suspend fun screenshotJpeg(maxWidth: Int = 540, quality: Int = 60): ByteArray? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (km.isKeyguardLocked) return null
+        val windowId = windows.orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName?.toString() != packageName }
+            .maxByOrNull { it.layer }?.id ?: return null
+        val buffer = withTimeoutOrNull(3_000) {
+            suspendCancellableCoroutine<android.hardware.HardwareBuffer?> { cont ->
+                runCatching {
+                    takeScreenshotOfWindow(windowId, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) { if (cont.isActive) cont.resume(result.hardwareBuffer) else result.hardwareBuffer.close() }
+                        override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
+                    })
+                }.onFailure { if (cont.isActive) cont.resume(null) }
+            }
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                val wrapped = android.graphics.Bitmap.wrapHardwareBuffer(buffer, null) ?: return@runCatching null
+                val soft = wrapped.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                wrapped.recycle()
+                val scaled = if (soft.width > maxWidth)
+                    android.graphics.Bitmap.createScaledBitmap(soft, maxWidth, soft.height * maxWidth / soft.width, true).also { soft.recycle() }
+                    else soft
+                java.io.ByteArrayOutputStream().use { out ->
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+                    scaled.recycle()
+                    out.toByteArray()
+                }
+            }.getOrNull().also { buffer.close() }
+        }
+    }
+
     private fun appRoot(): AccessibilityNodeInfo? {
         val top = windows.orEmpty()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
