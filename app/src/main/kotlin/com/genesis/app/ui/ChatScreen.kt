@@ -84,6 +84,9 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         input = ""
     }
 
+    var showChats by remember { mutableStateOf(false) }
+    val headerCtx = androidx.compose.ui.platform.LocalContext.current
+    if (showChats) ChatsSheet(agent) { showChats = false }
     Column(Modifier.fillMaxSize().imePadding()) {
         // Header
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -93,6 +96,10 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             Spacer(Modifier.width(6.dp))
             Text(if (serviceOn) "واتساب" else "غير مفعّل", color = Calm.Muted, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
+            HeaderButton(AppIcons.NEW_CHAT, "دردشة جديدة") {
+                if (!agent.newChat()) android.widget.Toast.makeText(headerCtx, "انتظر حتى تنتهي المهمة الحالية أو أوقفها", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            HeaderButton(AppIcons.CHATS, "الدردشات") { showChats = true }
             Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onOpenSettings).semantics { contentDescription = "الإعدادات" },
                 contentAlignment = Alignment.Center,
@@ -356,6 +363,7 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
             PlanCard(item)
             if (item.steps.isNotEmpty() || working) ThinkingPanel(item)
             MarkdownText(item.text, color = statusColor(item.status))
+            if (!working) com.genesis.extensions.YouTube.ids(item.text).forEach { id -> VideoCard(id) }
             if (working && item.approval == null) {
                 Box(
                     Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))

@@ -68,7 +68,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     /** Volume-down is a physical stop key while a task runs. */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (taskActive && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN) {
-            stopSignal.stop("volume-down key")
+            personStopped("volume-down key")
             return true
         }
         return false
@@ -92,14 +92,23 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         taskActive = true
         watchKeys(true)
         if (com.genesis.app.ui.Prefs.workView(this@GenesisAccessibilityService) == "curtain") {
-            overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
+            overlays.showCurtain(title, goal, steps) { personStopped("stop button") }
         } else {
-            overlays.showPanel(title, goal, steps, onStop = { stopSignal.stop("stop button") }, onOutsideTouch = {
+            overlays.showPanel(title, goal, steps, onStop = { personStopped("stop button") }, onOutsideTouch = {
                 // The person touched the app while we work: stop rather than fight over the screen.
                 // Our own taps also count as "outside", so ignore touches while a gesture of ours plays.
-                if (!handingOff && System.currentTimeMillis() > ownGestureUntil) stopSignal.stop("touched the screen")
+                if (!handingOff && System.currentTimeMillis() > ownGestureUntil) personStopped("touched the screen")
             })
         }
+    }
+
+    /**
+     * The person stopped the work on the screen (stop button, volume key, a touch on the app):
+     * the whole request ends, not just this screen task, so the agent does not try another way.
+     */
+    private fun personStopped(why: String) {
+        stopSignal.stop(why)
+        runCatching { onPersonStop?.invoke(why) }
     }
 
     /** Until when touches on the screen are our own gesture, not the person. */
@@ -385,5 +394,8 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
 
         @Volatile var instance: GenesisAccessibilityService? = null
             private set
+
+        /** Set by the agent while a request runs: told when the person stops work on the screen. */
+        @Volatile var onPersonStop: ((String) -> Unit)? = null
     }
 }

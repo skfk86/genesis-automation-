@@ -174,12 +174,54 @@ class Agent(private val appContext: Context) {
     /** True while a scheduled command runs: its questions also go to a notification. */
     @Volatile private var runningScheduled = false
 
+    /** The person's saved chats, newest first (the list behind the chats button). */
+    val chats = mutableStateListOf<ChatHistory.Info>()
+
     init {
-        // The conversation comes back after the app was closed.
-        ChatHistory.load(appContext).let { saved ->
-            items += saved
-            nextId = (saved.maxOfOrNull { it.id } ?: 0L) + 1
-        }
+        // The conversation that was open comes back after the app was closed.
+        show(ChatHistory.load(appContext))
+    }
+
+    private fun show(saved: List<ChatItem>) {
+        items.clear()
+        items += saved
+        nextId = maxOf(nextId, (saved.maxOfOrNull { it.id } ?: 0L) + 1)
+        lastTrace = null
+        refreshChats()
+    }
+
+    fun refreshChats() {
+        val list = ChatHistory.list(appContext)
+        chats.clear(); chats += list
+    }
+
+    /** The id of the chat on screen. */
+    fun currentChatId(): String = ChatHistory.currentId(appContext)
+
+    /** A fresh, empty chat (the old one stays in the list). Not while a task runs. */
+    fun newChat(): Boolean {
+        if (busy) return false
+        ChatHistory.save(appContext, items)
+        ChatHistory.startNew(appContext)
+        show(emptyList())
+        return true
+    }
+
+    /** Opens a saved chat. Not while a task runs. */
+    fun openChat(id: String): Boolean {
+        if (busy) return false
+        ChatHistory.save(appContext, items)
+        show(ChatHistory.open(appContext, id))
+        return true
+    }
+
+    /** Deletes a saved chat for good; deleting the one on screen leaves an empty new chat. */
+    fun deleteChat(id: String): Boolean {
+        val shown = id == currentChatId()
+        if (shown && busy) return false
+        ChatHistory.delete(appContext, id)
+        if (shown) show(emptyList()) else refreshChats()
+        return true
     }
 
     /** The user's AI (BYOK): Groq if its key is saved, else Claude, else none (offline parser only). */
@@ -310,6 +352,20 @@ class Agent(private val appContext: Context) {
             return
         }
         if (text.isEmpty()) return
+        // The chat itself: a new chat, or deleting this one (asked first: it cannot be undone).
+        if (!scheduled && NEW_CHAT.matches(text)) { newChat(); return }
+        if (!scheduled && text == DELETE_CHAT_CONFIRMED) { deleteChat(currentChatId()); return }
+        if (!scheduled && DELETE_CHAT.matches(text)) {
+            items += ChatItem(nextId++, fromUser = true, text = typed)
+            items += ChatItem(nextId++, fromUser = false, status = Status.DONE,
+                text = "أحذف هذه الدردشة كلها؟ لا يمكن استرجاعها بعد الحذف. سجل المهام وذاكرتي يبقيان كما هما.").apply {
+                choices += "🗑 نعم، احذفها" to DELETE_CHAT_CONFIRMED
+                choices += "✨ دردشة جديدة وأبقِ هذه" to "دردشة جديدة"
+            }
+            ChatHistory.save(appContext, items)
+            refreshChats()
+            return
+        }
         // "تذكّر أن …": a fact the agent keeps in its standing instructions (memory, like AGENTS.md).
         MEMORY.find(text)?.let { m ->
             val fact = m.groupValues[1].trim()
@@ -353,6 +409,11 @@ class Agent(private val appContext: Context) {
         val reply = ChatItem(nextId++, fromUser = false, text = "أفهم طلبك…", status = Status.THINKING)
         items += reply
         current = reply
+        // The person stopped the screen work (stop button, volume key): end the whole request, don't try another way.
+        com.genesis.app.service.GenesisAccessibilityService.onPersonStop = { why ->
+            stopRequested = true
+            reply.trace.add("person-stop", why)
+        }
         reply.trace.add("start", "GENESIS ${com.genesis.app.BuildConfig.VERSION_NAME}; ai=${aiSummary()}; screen=${Prefs.screenControl(appContext)}" +
             (if (scheduled) "; scheduled" else "") + (if (files.isNotEmpty()) "; files=${files.size}" else "") +
             (Prefs.lastContact(appContext)?.let { "; last contact=$it" }.orEmpty()))
@@ -370,6 +431,7 @@ class Agent(private val appContext: Context) {
             } finally {
                 busy = false
                 runningScheduled = false
+                com.genesis.app.service.GenesisAccessibilityService.onPersonStop = null
                 current = null
                 job = null
                 reply.endedAt = System.currentTimeMillis()
@@ -378,6 +440,7 @@ class Agent(private val appContext: Context) {
                 if (reply.status == Status.FAILED && toolModel() != null)
                     LessonStore.add(appContext, com.genesis.extensions.Lessons.fromFailure(text, com.genesis.extensions.Markdown.plain(reply.text)))
                 ChatHistory.save(appContext, items)
+                refreshChats()
                 if (scheduled) Notices.scheduledDone(appContext, typed, com.genesis.extensions.Markdown.plain(reply.text), reply.status ?: Status.DONE)
                 val endStatus = (reply.status ?: Status.DONE).let { if (it == Status.THINKING || it == Status.WORKING) Status.FAILED else it }
                 reply.steps.filter { it.kind != StepKind.THOUGHT }.takeIf { it.isNotEmpty() }?.let { st ->
@@ -1277,11 +1340,17 @@ class Agent(private val appContext: Context) {
         val prep = StepLine("أجهّز الموصلات والمهارات", StepKind.THOUGHT).apply { state = StepState.RUNNING }
         reply.steps += prep
         val (bound, errors) = ConnectorHub.boundTools(appContext)
-        val connectorTools = bound + if (Prefs.webTools(appContext)) com.genesis.extensions.WebTools.tools() else emptyList()
+        val connectorTools = bound + if (Prefs.webTools(appContext)) com.genesis.extensions.WebTools.tools() + com.genesis.extensions.YouTube.tool() else emptyList()
         prep.state = if (errors.isEmpty()) StepState.DONE else StepState.FAILED
         val phone = BoundTool(PHONE_TOOL) phone@{ args ->
             val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (cmd.isEmpty()) return@phone ToolResult("command is empty", isError = true)
+            // phone_command drives WhatsApp only: Messenger, Telegram… must never end up in WhatsApp.
+            CommandParser.otherAppMeant(text, cmd)?.let { app ->
+                reply.trace.add("phone_command", "refused: the owner means $app, not WhatsApp")
+                return@phone ToolResult("phone_command only works in WhatsApp, but the owner means $app. Use operate_phone with a goal " +
+                    "that names $app (for example «افتح $app وابحث عن المحادثة ثم أرسل: …»). Never use WhatsApp for this.", isError = true)
+            }
             // Not shown on its own: only an approval question appears (askInApp adds it), then goes away.
             // Its outcome goes back to the main reply; a separate bubble would read as a second answer,
             // like "which Osman?" left under a summary of the chat the agent already opened.
@@ -1397,7 +1466,8 @@ class Agent(private val appContext: Context) {
         val skills = ExtensionStore.activeSkills(appContext)
         var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (set_alarm, set_timer, " +
             "add_calendar_event, navigate, show_on_map, youtube, open_link, dial, compose_sms, open_settings, flashlight, set_volume, " +
-            "do_not_disturb) and the owner's connectors; (2) phone_command for WhatsApp, email and messages; " +
+            "do_not_disturb) and the owner's connectors; (2) phone_command for WhatsApp, email and messages (WhatsApp ONLY: when the owner " +
+            "names Messenger, Telegram, Facebook, Instagram, imo or another app, use operate_phone with that app's name and never WhatsApp); " +
             (if (screen == "off") "screen control is switched OFF by the owner: if nothing else can do it, say so and suggest turning it on in Settings."
              else "(3) operate_phone (screen control) ONLY when no tool above can do the job.") +
             (Prefs.lastContact(appContext)?.let { "\nThe person handled last (who «له/لها/معه/عليه/him/her» means unless the owner names someone else): $it." }.orEmpty())
@@ -1526,6 +1596,9 @@ class Agent(private val appContext: Context) {
         const val VOICE_PREFIX = "genesis-voice-"
         private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
         private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
+        private const val DELETE_CHAT_CONFIRMED = "نعم، احذف هذه الدردشة"
+        private val NEW_CHAT = Regex("^(?:/?(?:دردشة|دردشه|محادثة|محادثه|شات)\\s+(?:جديدة|جديده|جديد)|(?:ابدأ|ابدا|إبدأ|افتح|اعمل|أعمل|سوي)\\s+(?:دردشة|دردشه|محادثة|محادثه|شات)\\s+(?:جديدة|جديده|جديد)|new\\s+chat)[\\s.!؟?]*$", RegexOption.IGNORE_CASE)
+        private val DELETE_CHAT = Regex("^(?:احذف|إحذف|امسح|إمسح|نظف|نظّف|فضي|فضّي)\\s+(?:(?:كل\\s+)?(?:محتوى|محتوي)\\s+)?(?:هذه\\s+|هذي\\s+|دي\\s+)?(?:ال)?(?:دردشة|دردشه|محادثة|محادثه|شات)(?:\\s+(?:دي|هذه|هذي|كلها|كله))?[\\s.!؟?]*$|^(?:clear|delete)\\s+(?:this\\s+)?chat[\\s.!?]*$", RegexOption.IGNORE_CASE)
         const val JOB_PHONE = "phone"
         const val JOB_REPLY = "reply"
         /** Pollinations' free keyless lane (https://text.pollinations.ai): no key, short requests only. */
