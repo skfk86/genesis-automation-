@@ -35,3 +35,11 @@ class YouTubeAndTablesTest {
         assertTrue(Markdown.plain("| a | b |\n|---|---|\n| 1 | 2 |").contains("1 · 2"))
     }
 }
+
+class OpenAppToolTest {
+    @Test fun openAppIsAnOfficialAction() {
+        val a = DeviceActions.build("open_app", kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive("الماسنجر")) })
+        assertEquals(DeviceAction.OpenApp("الماسنجر"), a)
+        assertEquals("open_app", DeviceActions.SPECS.first().name)
+    }
+}
