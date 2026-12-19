@@ -42,6 +42,12 @@ object ScreenText {
         return ScreenView(text, map, snapshot.packageName)
     }
 
+    /** True when most things to press have no name (icons only): then a picture helps the model. */
+    fun mostlyUnnamed(view: ScreenView): Boolean {
+        val press = view.elements.values.filter { it.clickable }
+        return press.size >= 4 && press.count { it.visibleLabel == null } * 2 > press.size
+    }
+
     private fun worthShowing(e: UiElement): Boolean {
         if (e.visibleLabel != null) return true
         if (e.editable || e.password) return true
