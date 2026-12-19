@@ -179,14 +179,17 @@ class Agent(private val appContext: Context) {
     /** The person's saved chats, newest first (the list behind the chats button). */
     val chats = mutableStateListOf<ChatHistory.Info>()
 
+    /**
+     * Changes each time another chat is put on screen, so the list starts fresh (no leftover rows or animations).
+     * Declared before init: init calls show(), which bumps it (declared after, it crashed GENESIS at start in 0.34.0).
+     */
+    var chatVersion by mutableStateOf(0)
+        private set
+
     init {
         // The conversation that was open comes back after the app was closed.
         show(ChatHistory.load(appContext))
     }
-
-    /** Changes each time another chat is put on screen, so the list starts fresh (no leftover rows or animations). */
-    var chatVersion by mutableStateOf(0)
-        private set
 
     private fun show(saved: List<ChatItem>) {
         chatVersion++
