@@ -858,6 +858,13 @@ class Agent(private val appContext: Context) {
     }
 
     private suspend fun open(pkg: String, reply: ChatItem) {
+        // Opening an app needs no screen control: without the service, launch it like its icon does.
+        if (GenesisAccessibilityService.instance == null) {
+            val out = withContext(Dispatchers.Main) { DeviceRunner(appContext).run(com.genesis.extensions.DeviceAction.OpenApp("واتساب")) }
+            reply.text = if (out.ok) "فتحتُ واتساب." else "لم يفتح واتساب."
+            reply.status = if (out.ok) Status.DONE else Status.FAILED
+            return
+        }
         val task = UiTask("wa-open-${System.currentTimeMillis()}", "whatsapp: open", setOf(pkg), listOf(Step.Launch(pkg, WhatsAppRecipes.STEP_OPEN)))
         val r = runTask(task, reply, bringBack = false)
         reply.text = if (r.result == RunResult.SUCCESS) "فتحتُ واتساب." else "لم يفتح واتساب."
@@ -1380,6 +1387,15 @@ class Agent(private val appContext: Context) {
                 val action = try { com.genesis.extensions.DeviceActions.build(spec.name, args) }
                     catch (e: com.genesis.extensions.DeviceActions.Problem) { return@dev ToolResult(e.message.orEmpty(), isError = true) }
                 val out = withContext(Dispatchers.Main) { DeviceRunner(GenesisAccessibilityService.instance ?: appContext).run(action) }
+                // Say an app opened only once it is really on screen (when the service can see the screen).
+                if (out.ok && out.pkg != null) {
+                    val service = GenesisAccessibilityService.instance
+                    if (service != null && !service.waitForAppOnTop(out.pkg, 4_000)) {
+                        reply.trace.add("open_app", "${out.pkg} asked to open but not on screen")
+                        return@dev ToolResult("FAILED: Android was asked to open it but it did not come to the front. Tell the owner plainly; do not say it opened.", isError = true)
+                    }
+                    if (service == null) return@dev ToolResult("DONE (not checked: the accessibility service is off, so I cannot see the screen): " + out.text)
+                }
                 ToolResult((if (out.ok) "DONE: " else "FAILED: ") + out.text, isError = !out.ok)
             }
         }
@@ -1464,7 +1480,7 @@ class Agent(private val appContext: Context) {
         }
         val loop = ToolLoop(ai, maxRouted = if (((ai as? com.genesis.extensions.FailoverChat)?.primary ?: ai) is AnthropicChat) 12 else 8)
         val skills = ExtensionStore.activeSkills(appContext)
-        var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (set_alarm, set_timer, " +
+        var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (open_app, set_alarm, set_timer, " +
             "add_calendar_event, navigate, show_on_map, youtube, open_link, dial, compose_sms, open_settings, flashlight, set_volume, " +
             "do_not_disturb) and the owner's connectors; (2) phone_command for WhatsApp, email and messages (WhatsApp ONLY: when the owner " +
             "names Messenger, Telegram, Facebook, Instagram, imo or another app, use operate_phone with that app's name and never WhatsApp); " +

@@ -119,21 +119,24 @@ class PlanVisionTest {
         val host = OneScreen(shot = byteArrayOf(9))
         val model = Scripted(true, false,
             ModelTurn("أفتح", listOf(c("update_plan", "plan" to "→ أفتح الساعة\nأقرأ الوقت"), c("open_app", "name" to "الساعة"))),
+            ModelTurn("أحتاج أشوف", listOf(c("look"))),
             ModelTurn("", listOf(c("finish", "success" to "true", "summary" to "الساعة 8"))),
         )
         val r = PhoneAgent(model).run("كم الساعة", host)
         assertTrue(r.success)
-        assertTrue(model.images.all { it?.contentEquals(byteArrayOf(9)) == true })
+        // The picture is a fallback: none on the first turn, one after the model asked to look.
+        assertNull(model.images[0])
+        assertTrue(model.images.any { it?.contentEquals(byteArrayOf(9)) == true })
         assertEquals("أفتح الساعة", host.plans.single().first().text)
         assertTrue(host.traces.any { it.startsWith("vision screenshot sent") })
     }
 
     @Test fun operatorFallsBackToTextWhenTheModelRefusesImages() = runTest {
         val host = OneScreen(shot = byteArrayOf(9))
-        val model = Scripted(true, true, ModelTurn("", listOf(c("finish", "success" to "true", "summary" to "تم"))))
+        val model = Scripted(true, true, ModelTurn("", listOf(c("look"))), ModelTurn("", listOf(c("finish", "success" to "true", "summary" to "تم"))))
         val r = PhoneAgent(model).run("x", host)
         assertTrue(r.success)
-        assertNull(model.images.single())
+        assertTrue(model.images.all { it == null })
         assertEquals(1, host.shots, "no more screenshots after a refusal")
     }
 
@@ -160,4 +163,37 @@ private class OneScreen(private val shot: ByteArray?) : PhoneHost {
     override fun onTrace(tag: String, text: String) { traces += "$tag $text" }
     override suspend fun screenshot(): ByteArray? { shots++; return shot }
     override suspend fun sleep(ms: Long) = Unit
+}
+
+class BareAnswerTest {
+    private class Says(vararg turns: ModelTurn) : ToolChatModel {
+        override val label = "t"
+        private val q = ArrayDeque(turns.toList())
+        val users = mutableListOf<String>()
+        override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
+            (history.last() as? Msg.User)?.let { users += it.text }
+            return q.removeFirstOrNull() ?: ModelTurn("تم.", emptyList())
+        }
+    }
+    private object Quiet : LoopListener { override suspend fun approve(tool: ToolSpec, args: JsonObject) = true }
+    private val tool = BoundTool(ToolSpec("weather", "w", buildJsonObject { put("type", "object") }, needsApproval = false, source = ToolLoop.BUILT_IN)) { ToolResult("31°") }
+
+    @Test fun aBareTamIsRetriedThenReportedHonestly() = runTest {
+        val r = ToolLoop(Says(ModelTurn("تم.", emptyList()), ModelTurn("تم", emptyList()))).run("قول لي الطقس واضبط مؤقت ربع ساعة", listOf(tool), emptyList(), Quiet)
+        assertEquals(ToolLoop.NOTHING_DONE, r.text)
+    }
+
+    @Test fun theRetryCanDoTheWork() = runTest {
+        val m = Says(ModelTurn("تم.", emptyList()), ModelTurn("", listOf(ToolCall("w1", "weather", JsonObject(emptyMap())))), ModelTurn("الطقس 31°", emptyList()))
+        val r = ToolLoop(m).run("قول لي الطقس في الخرطوم اليوم", listOf(tool), emptyList(), Quiet)
+        assertEquals("الطقس 31°", r.text)
+        assertEquals(1, r.steps)
+    }
+
+    @Test fun shortRequestsAndRealAnswersAreLeftAlone() {
+        assertFalse(ToolLoop.bare("أهلاً بك!", "مرحبا"))
+        assertFalse(ToolLoop.bare("تم", "شكراً"))
+        assertTrue(ToolLoop.bare("تم.", "ابحث عن سعر الذهب وافتح الإعدادات"))
+        assertFalse(ToolLoop.bare("سعر الجرام 120 ألف", "ابحث عن سعر الذهب وافتح الإعدادات"))
+    }
 }

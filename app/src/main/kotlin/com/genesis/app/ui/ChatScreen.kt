@@ -108,6 +108,23 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
 
         UpdateBanner(onOpen = onOpenSettings)
 
+        // The service can be switched off by the phone itself (Xiaomi does this to save battery): say so plainly.
+        if (!serviceOn) {
+            Column(
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(Calm.Amber.copy(alpha = 0.10f)).border(1.dp, Calm.Amber.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenSetup).padding(horizontal = 14.dp, vertical = 11.dp)
+                    .semantics { contentDescription = "شغّل خدمة GENESIS" },
+            ) {
+                Text("خدمة GENESIS متوقفة", color = Calm.Amber, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "أقدر أفتح التطبيقات وأنفّذ الأوامر الرسمية، لكن ما أقدر أشتغل جوه التطبيقات. اضغط هنا وشغّلها. " +
+                        "في هواتف شاومي: خلّي بطارية GENESIS «بلا قيود» وفعّل «التشغيل التلقائي» عشان الهاتف ما يوقفها تاني.",
+                    color = Calm.Muted, fontSize = 12.sp, lineHeight = 19.sp,
+                )
+            }
+        }
+
         if (agent.items.isEmpty()) {
             EmptyState(Modifier.weight(1f))
         } else {

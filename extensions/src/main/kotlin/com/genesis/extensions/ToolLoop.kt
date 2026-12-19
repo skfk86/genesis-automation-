@@ -69,6 +69,7 @@ class ToolLoop(
         var steps = 0
         var turns = 0
         var planCalls = 0
+        var nudges = 0
         // Plan-only turns do not count as steps, so turns are capped too (a model that only plans must still stop).
         while (steps < maxSteps && turns < maxSteps + MAX_PLAN_TURNS) {
             turns++
@@ -77,7 +78,22 @@ class ToolLoop(
             val turn = model.turn(system, history, offered)
             listener.onTrace("model", (if (turn.text.isNotBlank()) "«${turn.text.trim()}» " else "") +
                 turn.calls.joinToString(" ; ") { "${it.name}(${it.args})" }.ifEmpty { "(final answer)" })
-            if (turn.calls.isEmpty()) return LoopResult(turn.text.ifBlank { "تم." }, steps, used)
+            if (turn.calls.isEmpty()) {
+                val answer = turn.text.trim()
+                // A bare "تم" with nothing done is not an answer: ask once to really do each part, then be honest.
+                if (steps == 0 && bare(answer, request)) {
+                    if (nudges == 0) {
+                        nudges++
+                        listener.onTrace("nudge", "final answer «$answer» with no tool call: asked to do each part")
+                        history += Msg.Assistant(answer.ifBlank { "…" }, emptyList())
+                        history += Msg.User(NUDGE)
+                        continue
+                    }
+                    listener.onTrace("nudge", "still nothing done")
+                    return LoopResult(NOTHING_DONE, steps, used)
+                }
+                return LoopResult(answer.ifBlank { if (steps > 0) "تم." else NOTHING_DONE }, steps, used)
+            }
             if (turn.text.isNotBlank()) listener.onThought(turn.text.trim().take(300))
             history += Msg.Assistant(turn.text, turn.calls)
             val results = mutableListOf<Pair<ToolCall, ToolResult>>()
@@ -237,6 +253,17 @@ class ToolLoop(
             }.getOrDefault(emptyList())
         }
 
+        const val NOTHING_DONE = "ما نفّذتُ شيئاً: نموذج الذكاء الاصطناعي ردّ بدون أن يعمل أي خطوة. أعد الطلب، أو قسّمه لطلبات أقصر، أو جرّب نموذجاً آخر من الإعدادات."
+        private const val NUDGE = "You answered without doing anything. Do every part of my request now with your tools, one by one, " +
+            "then answer with one line per part (its result, or why it failed). If my message truly needed no action, repeat your answer."
+
+        /** True when [answer] is an empty or bare acknowledgement ("تم.", "ok") to a request that asked for something. */
+        fun bare(answer: String, request: String): Boolean {
+            val core = answer.replace(Regex("[\\p{P}\\p{S}\\s]+"), " ").trim().lowercase()
+            val ack = core.isEmpty() || core in setOf("تم", "تم ذلك", "تمام", "حاضر", "ok", "okay", "done", "خلاص", "اوكي", "أوكي", "تم التنفيذ", "حسنا", "حسناً")
+            return ack && request.trim().length >= 15
+        }
+
         fun systemPrompt(skills: List<Skill>, extra: String): String = buildString {
             appendLine("""
                 You are GENESIS, a personal AI agent that runs on the user's Android phone. You complete the user's
@@ -268,8 +295,12 @@ class ToolLoop(
                   time, offer to add it with add_calendar_event. Never say a booking is confirmed before they confirm it.
                 - When the user picked a person from a list ("عثمان اخوي"), use that exact name for the rest of the chat.
                 - Times in Arabic: "7:03 مساءً" or "7:03 صباحاً", never two markers like "م. ص".
-                - Format answers with simple Markdown (short headings, **bold**, "-" lists). Write links as [title](url).
-                - Your final answer says what you did and what you found, with links when the tools gave them.
+                - Answer shape: the first line is one short sentence with the result. When there are several facts or the
+                  request had several parts, put one line per part under it, as "- **الطقس:** 31° وصافي": a bold label, a
+                  colon, and only the key fact. A part that failed gets its own line saying so and why. Give a long list
+                  (every prayer time, every search result) only when the owner asks for it; for prayer times give the next
+                  prayer and its time. No headings in a short answer. Write links as [title](url).
+                - Do every part of the request before you answer. Never answer only «تم» or «done»: say what you did and what you found.
                 - The plan: when the request needs two or more actions, call ${Plan.TOOL} first with 2 to 6 short steps in
                   the user's language, together with your first action. Each time a step finishes, call it again with ✓
                   before the finished steps and → before the current one, and once more before your final answer so it shows
