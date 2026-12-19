@@ -621,7 +621,8 @@ class Agent(private val appContext: Context) {
             // Without screen control a message can still go: from its notification, or WhatsApp opened on the chat
             // with the words already typed (the owner presses send). Only what truly needs the screen asks for the service.
             if (command is AgentCommand.SendMessage && sendWithoutScreen(command, pkg, reply, autoOk)) return
-            reply.text = "دي محتاجة أشتغل جوه واتساب، وده محتاج «خدمة GENESIS». شغّلها من «الإعداد» وأكمل طوالي."
+            reply.text = "ما بقدر أعمل دي هسي: محتاجة أتحكم في التلفون جوه واتساب، وده ما بيحصل إلا بتفعيل «خدمة إمكانية الوصول» لـ GENESIS. " +
+                "اضغط «الإعداد» وفعّلها، وبعدها أعيد الطلب."
             reply.status = Status.NEEDS_YOU
             reply.offerSetup = true
             return
@@ -641,8 +642,8 @@ class Agent(private val appContext: Context) {
 
     /**
      * A message with the screen service off: reply from the person's WhatsApp notification when there is one
-     * (asks first, as always), else open WhatsApp on their chat with the text typed in, for the owner to press
-     * send. False when neither is possible (no notification and no saved WhatsApp number).
+     * (asks first, as always). False otherwise: then GENESIS says plainly it cannot send without the service
+     * (the owner's choice, Dec 19: no half-way "I typed it, you press send").
      */
     private suspend fun sendWithoutScreen(c: AgentCommand.SendMessage, pkg: String, reply: ChatItem, autoApprove: Boolean): Boolean {
         val chat = if (AutoReply.hasAccess(appContext)) NotificationChats.find(c.contact) else null
@@ -659,18 +660,7 @@ class Agent(private val appContext: Context) {
                 return true
             }
         }
-        val found = ContactsLookup.whatsAppNumber(appContext, c.contact) ?: return false
-        val link = "https://api.whatsapp.com/send?phone=${found.phone}&text=" +
-            java.net.URLEncoder.encode(c.message, "UTF-8").replace("+", "%20")
-        val opened = runCatching {
-            appContext.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.isSuccess
-        if (!opened) return false
-        reply.text = "فتحتُ محادثة ${found.name} في واتساب والرسالة مكتوبة: «${c.message}». اضغط «إرسال» هناك.\n" +
-            "(عشان أرسل بنفسي وأتأكد إنها وصلت، شغّل «خدمة GENESIS».)"
-        reply.status = Status.DONE
-        reply.offerSetup = true
-        return true
+        return false
     }
 
     private suspend fun send(c0: AgentCommand.SendMessage, pkg: String, reply: ChatItem, autoApprove: Boolean) {
@@ -1483,9 +1473,9 @@ class Agent(private val appContext: Context) {
             if (goal.isEmpty()) return@operate ToolResult("goal is empty", isError = true)
             if (GenesisAccessibilityService.instance == null) {
                 main.post { reply.offerSetup = true }
-                return@operate ToolResult("FAILED: the screen service («خدمة GENESIS») is off, so I cannot work inside apps. A «الإعداد» button is " +
-                    "shown under your answer. Do every other part with the other tools, then tell the owner in one line that this part " +
-                    "needs the service on, and that you will continue once it is.", isError = true)
+                return@operate ToolResult("FAILED: the accessibility service («خدمة إمكانية الوصول») is off, so I cannot control the phone. " +
+                    "A «الإعداد» button is shown under your answer. Do every other part with the other tools, then say plainly: you cannot do " +
+                    "this part, because it needs control of the phone, which only works after turning on the accessibility service for GENESIS.", isError = true)
             }
             val events = object : PhoneDriver.Events {
                 override fun step(label: String) {
@@ -1569,8 +1559,8 @@ class Agent(private val appContext: Context) {
             (if (screen == "off") "screen control is switched OFF by the owner: if nothing else can do it, say so and suggest turning it on in Settings."
              else "(3) operate_phone (screen control) ONLY when no tool above can do the job.") +
             (if (GenesisAccessibilityService.instance == null) "\nThe screen service is OFF now: reach the goal with the tools that need no screen " +
-                "(official Android tools, web, YouTube, calendar, device_status, phone_command which can still reply from a notification or " +
-                "open WhatsApp with the text typed). Call operate_phone only when nothing else can do it." else "") +
+                "(official Android tools, web, YouTube, calendar, device_status; phone_command can still reply from a WhatsApp notification). " +
+                "When a part needs control of the phone, say plainly you cannot do it until the accessibility service is on." else "") +
             (Prefs.lastContact(appContext)?.let { "\nThe person handled last (who «له/لها/معه/عليه/him/her» means unless the owner names someone else): $it." }.orEmpty())
         if (plan) {
             // Plan mode: write the plan, show it, and do nothing until the person says go.
