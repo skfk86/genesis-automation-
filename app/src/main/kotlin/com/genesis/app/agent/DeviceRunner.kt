@@ -18,7 +18,8 @@ import com.genesis.extensions.DeviceAction
  */
 class DeviceRunner(private val c: Context) {
 
-    data class Outcome(val ok: Boolean, val text: String)
+    /** [pkg] is the app that was asked to open, so the caller can check it really came to the front. */
+    data class Outcome(val ok: Boolean, val text: String, val pkg: String? = null)
 
     fun run(action: DeviceAction): Outcome = try {
         when (action) {
@@ -26,6 +27,7 @@ class DeviceRunner(private val c: Context) {
             is DeviceAction.Torch -> torch(action.on)
             is DeviceAction.Volume -> volume(action.stream, action.percent)
             is DeviceAction.DoNotDisturb -> dnd(action.on)
+            is DeviceAction.OpenApp -> openApp(action.name)
         }
     } catch (e: SecurityException) {
         Outcome(false, "Android refused it (${e.message ?: "permission"}).")
@@ -54,6 +56,23 @@ class DeviceRunner(private val c: Context) {
             try { c.startActivity(build(false)); Outcome(true, a.done) } catch (_: ActivityNotFoundException) {
                 Outcome(false, "No app on this phone can do this.")
             }
+        }
+    }
+
+    private fun openApp(name: String): Outcome {
+        val pm = c.packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { com.genesis.automation.ui.AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.packageName }
+        val app = com.genesis.automation.ui.AppMatcher.find(name, apps).firstOrNull()
+            ?: return Outcome(false, "No app called «$name» is installed on this phone.")
+        val launch = pm.getLaunchIntentForPackage(app.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ?: return Outcome(false, "«${app.label}» cannot be opened from outside.")
+        return try {
+            c.startActivity(launch)
+            Outcome(true, "فتحتُ «${app.label}»", app.packageName)
+        } catch (_: ActivityNotFoundException) {
+            Outcome(false, "«${app.label}» did not open.")
         }
     }
 

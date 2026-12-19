@@ -32,6 +32,8 @@ sealed interface DeviceAction {
     data class Torch(val on: Boolean) : DeviceAction
     data class Volume(val stream: String, val percent: Int) : DeviceAction
     data class DoNotDisturb(val on: Boolean) : DeviceAction
+    /** Opens an installed app by the name the owner used ("الماسنجر", "تلغرام"), from its launcher icon. */
+    data class OpenApp(val name: String) : DeviceAction
 }
 
 /**
@@ -138,6 +140,7 @@ object DeviceActions {
                 DeviceAction.Volume(stream, p.coerceIn(0, 100))
             }
             "do_not_disturb" -> DeviceAction.DoNotDisturb(a["on"]?.jsonPrimitive?.booleanOrNull ?: true)
+            "open_app" -> DeviceAction.OpenApp(s("name").ifEmpty { throw Problem("name missing") }.take(60))
             else -> throw Problem("unknown device tool $tool")
         }
     }
@@ -193,6 +196,10 @@ object DeviceActions {
 
     /** The tools, in the order the model should prefer them. */
     val SPECS: List<ToolSpec> = listOf(
+        spec("open_app", "Open an installed app by its name, in Arabic or English (Messenger, Telegram, Facebook, the camera, the calculator…). " +
+            "Official Android launch: no screen control and no accessibility service needed. Use it whenever the owner only wants an app opened; " +
+            "use operate_phone only when something must be done inside the app.",
+            mapOf("name" to ("string" to "The app's name as the owner said it")), listOf("name")),
         spec("set_alarm", "Set an alarm in the phone's clock (official Android action, no screen control).",
             mapOf("hour" to ("integer" to "0-23"), "minute" to ("integer" to "0-59"), "label" to ("string" to "Optional name"),
                 "days" to ("string" to "Optional repeat days, comma list 1=Sunday..7=Saturday")), listOf("hour")),
