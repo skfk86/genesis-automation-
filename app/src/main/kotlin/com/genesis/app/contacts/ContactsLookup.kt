@@ -35,6 +35,21 @@ object ContactsLookup {
             ?: if (wanted.startsWith("ل")) pickFrom(rows, "ا$wanted") else null
     }
 
+    /**
+     * Saved WhatsApp contacts that share the first name of [name] when the full name was not found
+     * ("مناهل القاسم" saved as "مناهل اختي"). Only offered as a choice, never used without the person's tap.
+     */
+    fun similarNames(context: Context, name: String, max: Int = 4): List<String> {
+        if (!hasAccess(context)) return emptyList()
+        val words = normalize(name).split(' ').filter { it.isNotEmpty() }
+        if (words.size < 2) return emptyList()
+        val first = words[0]
+        val rows = runCatching { query(context) }.getOrNull() ?: return emptyList()
+        return rows.map { it.name }.distinct()
+            .filter { n -> normalize(n).split(' ').firstOrNull() == first }
+            .take(max)
+    }
+
     private fun pickFrom(rows: List<Match>, wanted: String): Match? {
         val exact = rows.filter { normalize(it.name) == wanted }
         val pick = exact.ifEmpty { rows.filter { normalize(it.name).startsWith("$wanted ") } }

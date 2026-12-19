@@ -28,13 +28,18 @@ class VoiceInput(private val context: Context) : RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private var before = ""
     private var onText: (String) -> Unit = {}
+    /** Called once with the whole text when the person stops talking (the chat sends it at once). */
+    private var onFinal: (String) -> Unit = {}
+    private var last = ""
 
     fun available(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     /** Starts listening; [current] is what is already in the box (the words are added after it). */
-    fun start(current: String, onText: (String) -> Unit) {
+    fun start(current: String, onText: (String) -> Unit, onFinal: (String) -> Unit = {}) {
         stop()
         this.onText = onText
+        this.onFinal = onFinal
+        last = ""
         before = current.trimEnd()
         error = null
         val r = SpeechRecognizer.createSpeechRecognizer(context).also { recognizer = it }
@@ -65,11 +70,11 @@ class VoiceInput(private val context: Context) : RecognitionListener {
 
     private fun push(results: Bundle?) {
         val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-        if (heard.isNotEmpty()) onText(if (before.isEmpty()) heard else "$before $heard")
+        if (heard.isNotEmpty()) { last = if (before.isEmpty()) heard else "$before $heard"; onText(last) }
     }
 
     override fun onPartialResults(partialResults: Bundle?) = push(partialResults)
-    override fun onResults(results: Bundle?) { push(results); finish(null) }
+    override fun onResults(results: Bundle?) { push(results); finish(null); last.takeIf { it.isNotBlank() }?.let(onFinal) }
     override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
     override fun onError(code: Int) {
         finish(when (code) {

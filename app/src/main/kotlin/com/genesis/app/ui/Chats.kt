@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -57,47 +59,67 @@ internal fun ChatsSheet(agent: Agent, onDismiss: () -> Unit) {
     val current = remember(agent.chats.toList()) { agent.currentChatId() }
     fun busyNote() = android.widget.Toast.makeText(context, "انتظر حتى تنتهي المهمة الحالية أو أوقفها", android.widget.Toast.LENGTH_SHORT).show()
 
+    // A side panel from the right (Arabic reading side), like a messenger's chat list: new chat on top,
+    // chats grouped by day, the open one marked with the accent, delete kept small and out of the way.
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(24.dp)).background(Calm.Surface)
-                .border(1.dp, Calm.Border, RoundedCornerShape(24.dp)).padding(vertical = 14.dp),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("الدردشات", color = Calm.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                HeaderButton(AppIcons.CLOSE, "إغلاق", onDismiss)
-            }
-            Row(
-                Modifier.padding(horizontal = 14.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Calm.Accent.copy(alpha = 0.12f)).border(1.dp, Calm.Accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-                    .clickable { if (agent.newChat()) onDismiss() else busyNote() }
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        Box(Modifier.fillMaxSize().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onDismiss() }) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.86f)
+                    .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)).background(Calm.Surface)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { }
+                    .padding(top = 22.dp, bottom = 12.dp),
             ) {
-                Glyph(AppIcons.NEW_CHAT, Calm.Accent, 20.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("دردشة جديدة", color = Calm.Accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            }
-            if (agent.chats.isEmpty()) {
-                Text("لا توجد دردشات محفوظة بعد.", color = Calm.Muted, fontSize = 13.sp, modifier = Modifier.padding(18.dp))
-            }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(agent.chats.toList(), key = { it.id }) { chat ->
-                    val shown = chat.id == current
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (shown) Calm.Surface2 else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { if (shown) onDismiss() else if (agent.openChat(chat.id)) onDismiss() else busyNote() }
-                            .padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(chat.title, color = Calm.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (shown) FontWeight.Medium else FontWeight.Normal)
-                            Text(whenText(chat.updatedAt) + " · " + com.genesis.extensions.ArabicCount.of(chat.count, com.genesis.extensions.ArabicCount.MESSAGE),
-                                color = Calm.Muted, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("الدردشات", color = Calm.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Text(com.genesis.extensions.ArabicCount.of(agent.chats.size, com.genesis.extensions.ArabicCount.CHAT), color = Calm.Muted, fontSize = 12.sp)
+                    }
+                    HeaderButton(AppIcons.CLOSE, "إغلاق", onDismiss)
+                }
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                        .background(Calm.Accent)
+                        .clickable { if (agent.newChat()) onDismiss() else busyNote() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(AppIcons.PLUS, Calm.OnAccent, 20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("دردشة جديدة", color = Calm.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (agent.chats.isEmpty()) {
+                    Text("لسه ما في دردشات محفوظة.", color = Calm.Muted, fontSize = 13.sp, modifier = Modifier.padding(18.dp))
+                }
+                val groups = agent.chats.toList().groupBy { dayGroup(it.updatedAt) }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)) {
+                    groups.forEach { (label, chats) ->
+                        item(key = "h-$label") {
+                            Text(label, color = Calm.Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 6.dp))
                         }
-                        HeaderButton(AppIcons.TRASH, "حذف «${chat.title}»") { confirm = chat }
+                        items(chats, key = { it.id }) { chat ->
+                            val shown = chat.id == current
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp).clip(RoundedCornerShape(16.dp))
+                                    .background(if (shown) Calm.Accent.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
+                                    .clickable { if (shown) onDismiss() else if (agent.openChat(chat.id)) onDismiss() else busyNote() }
+                                    .padding(start = 10.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier.size(38.dp).clip(CircleShape).background(if (shown) Calm.Accent else Calm.Surface2),
+                                    contentAlignment = Alignment.Center,
+                                ) { Glyph(AppIcons.CHATS, if (shown) Calm.OnAccent else Calm.Muted, 18.dp) }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(chat.title, color = Calm.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (shown) FontWeight.SemiBold else FontWeight.Medium)
+                                    Text(whenText(chat.updatedAt) + " · " + com.genesis.extensions.ArabicCount.of(chat.count, com.genesis.extensions.ArabicCount.MESSAGE),
+                                        color = Calm.Muted, fontSize = 12.sp, maxLines = 1)
+                                }
+                                HeaderButton(AppIcons.TRASH, "حذف «${chat.title}»") { confirm = chat }
+                            }
+                        }
                     }
                 }
             }
@@ -124,6 +146,18 @@ internal fun ChatsSheet(agent: Agent, onDismiss: () -> Unit) {
         )
     }
 }
+
+/** The heading a chat is listed under: today, yesterday, this week, or older. */
+private fun dayGroup(at: Long): String {
+    val days = ((startOfToday() - startOfDay(at)) / 86_400_000L).toInt()
+    return when { days <= 0 -> "اليوم"; days == 1 -> "أمس"; days < 7 -> "هذا الأسبوع"; else -> "أقدم" }
+}
+
+private fun startOfDay(at: Long): Long = java.util.Calendar.getInstance().apply {
+    timeInMillis = at; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+}.timeInMillis
+
+private fun startOfToday(): Long = startOfDay(System.currentTimeMillis())
 
 /** "اليوم ٣:٤٠ م", "أمس", or a date. */
 private fun whenText(at: Long): String {

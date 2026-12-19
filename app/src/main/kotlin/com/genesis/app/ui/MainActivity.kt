@@ -91,6 +91,9 @@ internal object Prefs {
     /** "natural" = Groq's Orpheus Arabic voice (needs the Groq key), "phone" = Android's own voice. */
     fun voiceEngine(c: Context): String = p(c).getString("voice_engine", "natural") ?: "natural"
     fun setVoiceEngine(c: Context, v: String) = p(c).edit().putString("voice_engine", v).apply()
+    /** Speak answers in the live voice chat. Off by default: the owner talks, GENESIS acts and writes. */
+    fun speakReplies(c: Context): Boolean = p(c).getBoolean("speak_replies", false)
+    fun setSpeakReplies(c: Context, on: Boolean) = p(c).edit().putBoolean("speak_replies", on).apply()
     fun voiceName(c: Context): String = p(c).getString("voice_name", "abdullah") ?: "abdullah"
     fun setVoiceName(c: Context, v: String) = p(c).edit().putString("voice_name", v).apply()
     /**

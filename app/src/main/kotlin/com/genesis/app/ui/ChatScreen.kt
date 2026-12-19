@@ -61,22 +61,34 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
-private val SUGGESTIONS = listOf(
-    "ماذا فاتني؟",
-    "أرسل لأحمد: سأتأخر ربع ساعة",
-    "بعد ساعة أرسل لأحمد: وصلت",
-    "رد على أحمد لمدة ساعة",
-    "اقترح رد على أحمد",
-    "اختصار: أبوي = اسم أبوك في واتساب",
-)
+/**
+ * Starters that only fill the box (nothing runs until the person sends). Sends name the person
+ * handled last, never a made-up «أحمد» that could be a real contact.
+ */
+private fun suggestions(last: String?): List<String> = buildList {
+    add("ماذا فاتني؟")
+    add("عندي شنو بكرة؟")
+    if (last != null) {
+        add("أرسل لـ$last: ")
+        add("اقترح رد على $last")
+    }
+    add("البطارية كم؟")
+    add("صحّيني الساعة 6 الصباح")
+}
 
 @Composable
 fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
     LaunchedEffect(Unit) { while (true) { serviceOn = GenesisAccessibilityService.instance != null; agent.permissionsChanged(); delay(1500) } }
-    val listState = rememberLazyListState()
-    LaunchedEffect(agent.items.size) { if (agent.items.isNotEmpty()) listState.animateScrollToItem(agent.items.size - 1) }
+    // One list per chat: reusing it across chats let the old chat's rows and their move animation
+    // draw on top of the new chat's (two chats overlapping after a switch).
+    val listState = remember(agent.chatVersion) { androidx.compose.foundation.lazy.LazyListState() }
+    // Also when the last answer finishes: a long answer used to stay half hidden under the starter chips.
+    val lastStatus = agent.items.lastOrNull()?.status
+    LaunchedEffect(agent.items.size, lastStatus) {
+        if (agent.items.isNotEmpty()) listState.animateScrollToItem(agent.items.size - 1, scrollOffset = 100_000)
+    }
 
     fun send(text: String) {
         if (text.isBlank() || agent.busy) return
@@ -128,6 +140,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         if (agent.items.isEmpty()) {
             EmptyState(Modifier.weight(1f))
         } else {
+            androidx.compose.runtime.key(agent.chatVersion) {
             val seen = remember { mutableSetOf<Any>() }
             LazyColumn(
                 state = listState,
@@ -144,15 +157,18 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                     }
                 }
             }
+            }
         }
 
         if (!agent.busy) {
+            val ctxChips = androidx.compose.ui.platform.LocalContext.current
+            val chips = remember(agent.items.size) { suggestions(Prefs.lastContact(ctxChips)) }
             LazyRow(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp),
             ) {
-                items(SUGGESTIONS) { s ->
+                items(chips) { s ->
                     Box(
                         Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, Calm.Border, RoundedCornerShape(20.dp))
                             .clickable { input = s }.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -175,13 +191,14 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) talk.start(talkScope)
             else askTalkMic.launch(android.Manifest.permission.RECORD_AUDIO)
         }
-        fun listen() = voice.start(input) { input = it }
+        // Speak, and it runs: the words show in the box while you talk and are sent when you stop.
+        fun listen() = voice.start(input, onText = { input = it }, onFinal = { send(it) })
         val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             if (ok) listen() else android.widget.Toast.makeText(ctx, "بدون إذن الميكروفون لا أستطيع سماعك", android.widget.Toast.LENGTH_LONG).show()
         }
         // Phones without an on-device speech service: fall back to Android's own voice screen.
         val voiceScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = it }
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { send(it) }
         }
         fun micPressed() {
             when {
@@ -426,6 +443,19 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
                         .clickable { askMedia.launch(com.genesis.app.agent.MediaFiles.permissions()) }
                         .padding(horizontal = 18.dp, vertical = 11.dp),
                 ) { Text("السماح بالوصول إلى الصور والفيديو", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            }
+            if (item.offerCalendarAccess) {
+                val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                    if (ok) {
+                        item.offerCalendarAccess = false
+                        item.retry?.let(onChoice)
+                    }
+                }
+                Box(
+                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent)
+                        .clickable { askCalendar.launch(android.Manifest.permission.READ_CALENDAR) }
+                        .padding(horizontal = 18.dp, vertical = 11.dp),
+                ) { Text("السماح بقراءة التقويم", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
             }
             if (item.offerSetup) {
                 Box(

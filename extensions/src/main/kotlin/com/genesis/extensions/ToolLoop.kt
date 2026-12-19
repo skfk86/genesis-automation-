@@ -66,6 +66,8 @@ class ToolLoop(
         }
         history += Msg.User(request)
         val used = mutableListOf<String>()
+        // What each tool reported as done, so a bare «تم» can still be turned into a real answer.
+        val doneLines = mutableListOf<String>()
         var steps = 0
         var turns = 0
         var planCalls = 0
@@ -80,19 +82,20 @@ class ToolLoop(
                 turn.calls.joinToString(" ; ") { "${it.name}(${it.args})" }.ifEmpty { "(final answer)" })
             if (turn.calls.isEmpty()) {
                 val answer = turn.text.trim()
-                // A bare "تم" with nothing done is not an answer: ask once to really do each part, then be honest.
-                if (steps == 0 && bare(answer, request)) {
+                // A bare "تم" is not an answer: ask once to really do each part (or the parts still left), then be honest.
+                if (bare(answer, request) && (steps == 0 || manyParts(request))) {
                     if (nudges == 0) {
                         nudges++
-                        listener.onTrace("nudge", "final answer «$answer» with no tool call: asked to do each part")
+                        listener.onTrace("nudge", "final answer «$answer» after ${used.size} tools: asked to do every part")
                         history += Msg.Assistant(answer.ifBlank { "…" }, emptyList())
-                        history += Msg.User(NUDGE)
+                        history += Msg.User(if (steps == 0) NUDGE else nudgeRest(used))
                         continue
                     }
-                    listener.onTrace("nudge", "still nothing done")
-                    return LoopResult(NOTHING_DONE, steps, used)
+                    listener.onTrace("nudge", "still a bare answer")
+                    if (steps == 0) return LoopResult(NOTHING_DONE, steps, used)
                 }
-                return LoopResult(answer.ifBlank { if (steps > 0) "تم." else NOTHING_DONE }, steps, used)
+                val fallback = if (steps > 0) summary(doneLines) else NOTHING_DONE
+                return LoopResult(if (bare(answer, request) || answer.isBlank()) fallback else answer, steps, used)
             }
             if (turn.text.isNotBlank()) listener.onThought(turn.text.trim().take(300))
             history += Msg.Assistant(turn.text, turn.calls)
@@ -136,6 +139,8 @@ class ToolLoop(
                     ToolResult((e as? McpException)?.userMessage ?: "فشلت الأداة: ${e.javaClass.simpleName} ${e.message.orEmpty().take(160)}", isError = true)
                 }
                 used += tool.spec.name
+                if (!r.isError) r.text.lineSequence().firstOrNull()?.removePrefix("DONE:")?.trim()
+                    ?.takeIf { it.isNotEmpty() && tool.spec.source == BUILT_IN }?.let { doneLines += it.take(160) }
                 listener.onTrace("result", "${call.name} ${if (r.isError) "ERROR" else "ok"}: ${r.text}")
                 listener.onStepDone(!r.isError)
                 results += call to ToolResult(wrap(tool.spec, r.text), r.isError)
@@ -188,9 +193,12 @@ class ToolLoop(
         val picked = runCatching {
             val text = model.turn(ROUTER, listOf(Msg.User("الطلب: $request\n\nالأدوات:\n$catalog")), emptyList(), maxTokens = 400).text
             pickNames(text)
-        }.getOrDefault(emptyList())
+        }.onFailure { listener.onTrace("route", "router failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}") }
+            .getOrDefault(emptyList())
         listener.onStepDone(true)
-        val keep = all.filter { it.spec.source == BUILT_IN || it.spec.name == SKILL_TOOL }
+        // The phone's own tools and the few always-on helpers (web search, YouTube) are never routed away:
+        // a weak or rate-limited router that picks nothing must not leave the model without web search.
+        val keep = all.filter { it.spec.source == BUILT_IN || it.spec.name == SKILL_TOOL || it.spec.source in ALWAYS_SOURCES }
         val chosen = picked.mapNotNull { n -> all.firstOrNull { it.spec.name == n } }.take(maxRouted)
         return (keep + chosen).distinctBy { it.spec.name }.ifEmpty { all.take(routeAbove) }
     }
@@ -234,10 +242,13 @@ class ToolLoop(
         fun stepLabel(t: ToolSpec): String = when {
             t.name == SKILL_TOOL -> "أقرأ تعليمات المهارة"
             t.name == PhoneAgent.OPERATE_TOOL.name && t.source == BUILT_IN -> "أستخدم تطبيقات الهاتف"
+            t.name == "read_calendar" && t.source == BUILT_IN -> "أقرأ تقويمك"
+            t.name == "device_status" && t.source == BUILT_IN -> "أقرأ حالة الهاتف"
             t.name in DeviceActions.NAMES && t.source == BUILT_IN -> "أستعمل أمر أندرويد الرسمي"
             t.source == BUILT_IN -> "أنفّذ على الهاتف"
             t.name == "web_search" && t.source == WebTools.SOURCE -> "أبحث في الإنترنت"
             t.name == "read_page" && t.source == WebTools.SOURCE -> "أقرأ صفحة من الإنترنت"
+            t.name == "find_videos" && t.source == YouTube.SOURCE -> "أدوّر على فيديوهات في يوتيوب"
             else -> "${t.source}: ${t.originalName.replace('_', ' ')}"
         }
 
@@ -252,6 +263,27 @@ class ToolLoop(
                 Json.parseToJsonElement(text.substring(start, end + 1)).jsonObject["tools"]!!.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }
             }.getOrDefault(emptyList())
         }
+
+        /** Tool sources offered on every request, never left to the router. */
+        val ALWAYS_SOURCES = setOf(WebTools.SOURCE, YouTube.SOURCE)
+
+        /** A request that asks for several things ("…، و…، وبعدين …"). */
+        fun manyParts(request: String): Boolean {
+            val r = " " + request.replace('،', ',') + " "
+            val joins = Regex("(,| و(?=[\\p{L}])| وبعدين | ثم | بعدين | and )").findAll(r).count()
+            return joins >= 2 || (joins >= 1 && request.trim().length >= 40)
+        }
+
+        /** One line per thing a tool reported done, used when the model's own answer said nothing. */
+        fun summary(done: List<String>): String = when {
+            done.isEmpty() -> "تم."
+            done.size == 1 -> done[0].trimEnd('.') + "."
+            else -> "هذا ما نفّذته:\n" + done.distinct().joinToString("\n") { "- " + it.trimEnd('.') }
+        }
+
+        private fun nudgeRest(used: List<String>) = "You only did: ${used.distinct().joinToString(", ")}. My message asked for more than that. " +
+            "Do every remaining part now with your tools (web_search for prices and news, read_calendar for my calendar, " +
+            "device_status for the battery), then answer with one line per part: its result, or why it failed."
 
         const val NOTHING_DONE = "ما نفّذتُ شيئاً: نموذج الذكاء الاصطناعي ردّ بدون أن يعمل أي خطوة. أعد الطلب، أو قسّمه لطلبات أقصر، أو جرّب نموذجاً آخر من الإعدادات."
         private const val NUDGE = "You answered without doing anything. Do every part of my request now with your tools, one by one, " +
