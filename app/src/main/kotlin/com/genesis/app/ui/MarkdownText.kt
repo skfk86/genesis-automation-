@@ -142,7 +142,7 @@ private fun spans(list: List<Markdown.Span>, rtl: Boolean): AnnotatedString = bu
     val linkStyle = TextLinkStyles(SpanStyle(color = Calm.Accent, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
     for (s in list) when (s) {
         is Markdown.Span.Plain -> append(isolateLatin(s.text, rtl))
-        is Markdown.Span.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = Calm.Text)) { append(isolateLatin(s.text, rtl)) }
+        is Markdown.Span.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Calm.Text)) { append(isolateLatin(s.text, rtl)) }
         is Markdown.Span.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Calm.Surface2, color = Calm.Text)) {
             append(if (rtl) iso(s.text) else s.text)
         }

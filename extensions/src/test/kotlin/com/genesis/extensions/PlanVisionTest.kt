@@ -161,3 +161,36 @@ private class OneScreen(private val shot: ByteArray?) : PhoneHost {
     override suspend fun screenshot(): ByteArray? { shots++; return shot }
     override suspend fun sleep(ms: Long) = Unit
 }
+
+class BareAnswerTest {
+    private class Says(vararg turns: ModelTurn) : ToolChatModel {
+        override val label = "t"
+        private val q = ArrayDeque(turns.toList())
+        val users = mutableListOf<String>()
+        override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
+            (history.last() as? Msg.User)?.let { users += it.text }
+            return q.removeFirstOrNull() ?: ModelTurn("تم.", emptyList())
+        }
+    }
+    private object Quiet : LoopListener { override suspend fun approve(tool: ToolSpec, args: JsonObject) = true }
+    private val tool = BoundTool(ToolSpec("weather", "w", buildJsonObject { put("type", "object") }, needsApproval = false, source = ToolLoop.BUILT_IN)) { ToolResult("31°") }
+
+    @Test fun aBareTamIsRetriedThenReportedHonestly() = runTest {
+        val r = ToolLoop(Says(ModelTurn("تم.", emptyList()), ModelTurn("تم", emptyList()))).run("قول لي الطقس واضبط مؤقت ربع ساعة", listOf(tool), emptyList(), Quiet)
+        assertEquals(ToolLoop.NOTHING_DONE, r.text)
+    }
+
+    @Test fun theRetryCanDoTheWork() = runTest {
+        val m = Says(ModelTurn("تم.", emptyList()), ModelTurn("", listOf(ToolCall("w1", "weather", JsonObject(emptyMap())))), ModelTurn("الطقس 31°", emptyList()))
+        val r = ToolLoop(m).run("قول لي الطقس في الخرطوم اليوم", listOf(tool), emptyList(), Quiet)
+        assertEquals("الطقس 31°", r.text)
+        assertEquals(1, r.steps)
+    }
+
+    @Test fun shortRequestsAndRealAnswersAreLeftAlone() {
+        assertFalse(ToolLoop.bare("أهلاً بك!", "مرحبا"))
+        assertFalse(ToolLoop.bare("تم", "شكراً"))
+        assertTrue(ToolLoop.bare("تم.", "ابحث عن سعر الذهب وافتح الإعدادات"))
+        assertFalse(ToolLoop.bare("سعر الجرام 120 ألف", "ابحث عن سعر الذهب وافتح الإعدادات"))
+    }
+}
