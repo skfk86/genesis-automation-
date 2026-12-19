@@ -157,13 +157,14 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         }
 
         if (!agent.busy) {
+            val ctxChips = androidx.compose.ui.platform.LocalContext.current
+            val chips = remember(agent.items.size) { suggestions(Prefs.lastContact(ctxChips)) }
             LazyRow(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp),
             ) {
-                val ctxChips = androidx.compose.ui.platform.LocalContext.current
-                items(suggestions(Prefs.lastContact(ctxChips))) { s ->
+                items(chips) { s ->
                     Box(
                         Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, Calm.Border, RoundedCornerShape(20.dp))
                             .clickable { input = s }.padding(horizontal = 14.dp, vertical = 10.dp),
