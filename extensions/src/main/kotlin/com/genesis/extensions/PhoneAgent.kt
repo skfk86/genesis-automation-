@@ -352,7 +352,12 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
 
     /** Reads the screen until two reads in a row agree (the app finished drawing), at most ~1.5 s. */
     private suspend fun settled(host: PhoneHost): ScreenSnapshot? {
-        var prev = host.snapshot() ?: return null
+        // Right after an app opens (Messenger, Dec 19) Android can briefly give no window to read:
+        // wait for it for a few seconds before saying the screen cannot be read.
+        var first = host.snapshot()
+        var tries = 0
+        while (first == null && tries < 10 && !host.stopped()) { host.sleep(400); first = host.snapshot(); tries++ }
+        var prev = first ?: return null
         repeat(3) {
             host.sleep(300)
             val next = host.snapshot() ?: return prev
@@ -431,6 +436,13 @@ class PhoneAgent(private val model: ToolChatModel, private val maxSteps: Int = 2
             - A message counts as sent only when you have typed it in that chat's own message box, pressed the send
               button, and then SEE your text as the newest message on the chat screen. Opening a chat and going back is
               not sending. For several chats, do them one at a time: open, type, send, check, back, next.
+            - Names: the owner may write a name in Arabic while the app shows it in Latin letters (عثمان أبو القاسم =
+              "Osman Abu-al Gasim"). Search with the first name in Latin too. Match every word of the name; similar names
+              are different people ("Osman" is not "Omar", "Gasim" is not "Ghassim"). If two or more chats could fit, or
+              none fits every word, do not open one: finish with success false and list the names you saw, so the owner picks.
+            - Long tasks (a console, a website, a settings flow): keep the plan updated, wait_for each page to load, and
+              read what is on screen before acting. Never sign in, accept terms, pay, create or delete anything unless the
+              goal says so in words; for a sign-in or password use hand_to_user.
             - Your finish summary must match what you actually saw: say how many were really sent and name any you
               skipped or could not finish, with success false if any part of the goal was not done.
             - When the goal is reached, or cannot be reached, call finish with success true/false and a short Arabic summary

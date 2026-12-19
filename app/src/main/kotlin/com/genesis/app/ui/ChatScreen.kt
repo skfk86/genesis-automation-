@@ -357,7 +357,7 @@ private fun EmptyState(modifier: Modifier) {
         Text("ماذا تريد أن أفعل؟", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "اكتب أو قل ما تريد: رسائل واتساب، ملخص ما فاتك، مهام GitHub والمزيد. وللخطة قبل التنفيذ ابدأ بـ /خطة",
+            "اكتب أو قل أي طلب: أسئلة وبحث، رسائل، مواعيد ومنبهات، تطبيقات الهاتف، يوتيوب، GitHub والمزيد. وللخطة قبل التنفيذ ابدأ بـ /خطة",
             color = Calm.Muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
