@@ -24,12 +24,17 @@ object Markdown {
         data class Quote(val spans: List<Span>, override val rtl: Boolean) : Block
         data class CodeBlock(val text: String) : Block { override val rtl = false }
         data object Rule : Block { override val rtl = false }
+        /** A "| a | b |" table: [header] then [rows], each a list of cells. */
+        data class Table(val header: List<List<Span>>, val rows: List<List<List<Span>>>, override val rtl: Boolean) : Block
     }
 
     private val HEADING = Regex("^(#{1,6})\\s+(.*?)\\s*#*\\s*$")
     private val BULLET = Regex("^(\\s*)[-*•+]\\s+(.*)$")
     private val NUMBERED = Regex("^(\\s*)(\\d{1,3}|[٠-٩]{1,3})[.)]\\s+(.*)$")
     private val QUOTE = Regex("^>\\s?(.*)$")
+    private val TABLE_ROW = Regex("^\\s*\\|.*\\|\\s*$")
+    private val TABLE_SEP = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
+    private fun cells(line: String) = line.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
     private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
     private val INLINE = Regex(
         "\\[([^\\]\\n]{1,300})]\\((https?://[^)\\s]{1,2000})\\)" +   // 1,2 link
@@ -63,6 +68,18 @@ object Markdown {
                     out += Block.CodeBlock(code.toString().trimEnd())
                 }
                 trimmed.isEmpty() -> flush()
+                TABLE_ROW.matches(line) && i + 1 < lines.size && TABLE_SEP.matches(lines[i + 1]) -> {
+                    flush()
+                    val head = cells(line)
+                    i += 2
+                    val rows = ArrayList<List<String>>()
+                    while (i < lines.size && TABLE_ROW.matches(lines[i])) { rows += cells(lines[i]); i++ }
+                    i--
+                    val width = head.size
+                    val all = (head + rows.flatten()).joinToString(" ")
+                    out += Block.Table(head.map { inline(it) },
+                        rows.map { r -> (0 until width).map { c -> inline(r.getOrElse(c) { "" }) } }, hasArabic(all))
+                }
                 RULE.matches(line) -> { flush(); out += Block.Rule }
                 HEADING.matchEntire(trimmed) != null -> {
                     flush()
@@ -144,6 +161,7 @@ object Markdown {
             is Block.Quote -> s(b.spans)
             is Block.CodeBlock -> b.text
             Block.Rule -> "—"
+            is Block.Table -> (listOf(b.header) + b.rows).joinToString("\n") { row -> row.joinToString(" · ") { s(it) } }
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.genesis.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -18,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
@@ -89,6 +92,28 @@ fun MarkdownText(text: String, color: Color, modifier: Modifier = Modifier, font
                     }
                 }
                 Markdown.Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Calm.Border))
+                is Markdown.Block.Table -> Line(b.rtl) {
+                    // A real table: header row on a tinted band, striped rows, scrolls sideways when wide.
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Calm.Border, RoundedCornerShape(12.dp))
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        Column {
+                            (listOf(b.header) + b.rows).forEachIndexed { r, row ->
+                                Row(Modifier.background(when { r == 0 -> Calm.Surface2; r % 2 == 0 -> Calm.Surface.copy(alpha = 0.6f); else -> Color.Transparent })) {
+                                    row.forEach { cell ->
+                                        Text(
+                                            spans(cell, b.rtl), color = if (r == 0) Calm.Text else color,
+                                            style = style(b.rtl).copy(fontSize = (fontSize - 1).sp, lineHeight = (fontSize + 7).sp,
+                                                fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal),
+                                            modifier = Modifier.widthIn(min = 72.dp, max = 220.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
