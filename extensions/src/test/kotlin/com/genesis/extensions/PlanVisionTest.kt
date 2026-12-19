@@ -119,21 +119,24 @@ class PlanVisionTest {
         val host = OneScreen(shot = byteArrayOf(9))
         val model = Scripted(true, false,
             ModelTurn("أفتح", listOf(c("update_plan", "plan" to "→ أفتح الساعة\nأقرأ الوقت"), c("open_app", "name" to "الساعة"))),
+            ModelTurn("أحتاج أشوف", listOf(c("look"))),
             ModelTurn("", listOf(c("finish", "success" to "true", "summary" to "الساعة 8"))),
         )
         val r = PhoneAgent(model).run("كم الساعة", host)
         assertTrue(r.success)
-        assertTrue(model.images.all { it?.contentEquals(byteArrayOf(9)) == true })
+        // The picture is a fallback: none on the first turn, one after the model asked to look.
+        assertNull(model.images[0])
+        assertTrue(model.images.any { it?.contentEquals(byteArrayOf(9)) == true })
         assertEquals("أفتح الساعة", host.plans.single().first().text)
         assertTrue(host.traces.any { it.startsWith("vision screenshot sent") })
     }
 
     @Test fun operatorFallsBackToTextWhenTheModelRefusesImages() = runTest {
         val host = OneScreen(shot = byteArrayOf(9))
-        val model = Scripted(true, true, ModelTurn("", listOf(c("finish", "success" to "true", "summary" to "تم"))))
+        val model = Scripted(true, true, ModelTurn("", listOf(c("look"))), ModelTurn("", listOf(c("finish", "success" to "true", "summary" to "تم"))))
         val r = PhoneAgent(model).run("x", host)
         assertTrue(r.success)
-        assertNull(model.images.single())
+        assertTrue(model.images.all { it == null })
         assertEquals(1, host.shots, "no more screenshots after a refusal")
     }
 
