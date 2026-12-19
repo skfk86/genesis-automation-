@@ -202,6 +202,8 @@ internal class Overlays(private val context: Context) {
     fun showPanel(title: String, goal: String?, steps: List<String>, onStop: () -> Unit, onOutsideTouch: () -> Unit) {
         if (curtain != null) return
         startedAt = System.currentTimeMillis()
+        // A slim one-line pill at the top (like DroidPod's): the app being worked on stays visible under it,
+        // and a soft glow around the screen edge says "GENESIS is using the phone" without covering anything.
         val root = object : LinearLayout(context) {
             override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
                 if (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) { onOutsideTouch(); return false }
@@ -210,61 +212,52 @@ internal class Overlays(private val context: Context) {
         }.apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
-                setColor(PANEL); cornerRadius = dp(24).toFloat(); setStroke(dp(1), BORDER)
+                setColor(PANEL); cornerRadius = dp(28).toFloat(); setStroke(dp(1), Color.argb(90, 94, 219, 166))
             }
-            elevation = dp(12).toFloat()
+            elevation = dp(10).toFloat()
             isClickable = true
+            contentDescription = goal?.takeIf { it.isNotBlank() } ?: title
         }
-        // Header: core, name + timer, stop.
         val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val core = CoreView(context)
-        header.addView(core, LinearLayout.LayoutParams(dp(34), dp(34)))
-        val names = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(10), 0) }
-        names.addView(text(goal?.takeIf { it.isNotBlank() } ?: title, 14f, TEXT, medium).apply {
+        header.addView(core, LinearLayout.LayoutParams(dp(26), dp(26)))
+        val names = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(8), 0) }
+        stepText = text("أبدأ…", 14f, TEXT, medium).apply {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_ANY_RTL
-        })
+        }
+        names.addView(stepText)
+        val meta = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         elapsedText = text("يعمل الآن", 11f, ACCENT, regular)
-        names.addView(elapsedText)
+        meta.addView(elapsedText)
+        counterText = text("", 11f, MUTED, regular).apply { setPadding(dp(8), 0, 0, 0) }
+        meta.addView(counterText)
+        names.addView(meta)
         header.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(text("■ إيقاف", 13f, Color.WHITE, semibold).apply {
+        header.addView(text("■", 15f, Color.WHITE, semibold).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = rounded(STOP, dp(18).toFloat())
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(STOP) }
             contentDescription = "أوقف الآن"
             isClickable = true; isFocusable = true
             setOnClickListener { onStop() }
-        })
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
         root.addView(header)
 
-        // Progress and the step running now.
-        val track = FrameLayout(context).apply { background = rounded(SURFACE_2, dp(2).toFloat()) }
-        val fill = View(context).apply { background = rounded(ACCENT, dp(2).toFloat()); pivotX = 0f }
-        track.addView(fill, FrameLayout.LayoutParams(0, dp(3), Gravity.START))
-        root.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)).apply { topMargin = dp(12) })
+        val track = FrameLayout(context).apply { background = rounded(SURFACE_2, dp(1).toFloat()) }
+        val fill = View(context).apply { background = rounded(ACCENT, dp(1).toFloat()); pivotX = 0f }
+        track.addView(fill, FrameLayout.LayoutParams(0, dp(2), Gravity.START))
+        root.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)).apply { topMargin = dp(8); marginStart = dp(4); marginEnd = dp(4) })
         progressTrack = track; progressFill = fill
 
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
-        stepText = text("أبدأ…", 13f, TEXT, regular).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        row.addView(stepText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        counterText = text("", 12f, MUTED, regular)
-        row.addView(counterText)
-        val toggle = text("  الخطوات ▾", 12f, ACCENT, medium).apply { isClickable = true; contentDescription = "عرض الخطوات" }
-        row.addView(toggle)
-        root.addView(row)
-
-        // Full step list, folded by default (like the chat's thinking panel).
-        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(0, dp(6), 0, 0) }
+        // The full step list stays folded; a tap on the pill opens it.
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(dp(4), dp(4), dp(4), 0) }
         root.addView(list)
         stepList = list
         stepRows = mutableListOf()
         steps.forEach { addStepRow(it) }
-        toggle.setOnClickListener {
-            val open = list.visibility != View.VISIBLE
-            list.visibility = if (open) View.VISIBLE else View.GONE
-            toggle.text = if (open) "  إخفاء ▴" else "  الخطوات ▾"
-        }
+        names.isClickable = true
+        names.setOnClickListener { list.visibility = if (list.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -276,14 +269,17 @@ internal class Overlays(private val context: Context) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP
-            // Clear of the status bar, with side margins so it reads as a floating card.
-            y = dp(36)
-            horizontalMargin = 0.03f
+            // Just under the status bar, over the app's own title row (the bottom keeps the app's input and send).
+            y = dp(30)
+            horizontalMargin = 0.04f
         }
+        showGlow()
         wm.addView(root, lp)
         curtain = root
         curtainParams = lp
         compact = true
+        root.alpha = 0f; root.translationY = -dp(24).toFloat()
+        root.animate().alpha(1f).translationY(0f).setDuration(220).start()
         orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1200
             repeatCount = ValueAnimator.INFINITE
@@ -291,11 +287,34 @@ internal class Overlays(private val context: Context) {
             addUpdateListener { a ->
                 val v = a.animatedValue as Float
                 core.phase = v; core.invalidate()
+                glow?.let { g -> g.phase = v; g.invalidate() }
                 stepRows.forEach { (dot, _) -> if (dot.state == StepDot.RUNNING) { dot.phase = v; dot.invalidate() } }
             }
             start()
         }
         ticker.post(tick)
+    }
+
+    private var glow: GlowView? = null
+
+    /** A soft mint line around the screen edge while GENESIS works: never touchable, never in the way. */
+    private fun showGlow() {
+        if (glow != null) return
+        val g = GlowView(context)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        )
+        if (runCatching { wm.addView(g, lp) }.isSuccess) glow = g
+    }
+
+    private fun hideGlow() {
+        glow?.let { runCatching { wm.removeView(it) } }
+        glow = null
     }
 
     /** True while the floating panel (not the full curtain) is up. */
@@ -354,6 +373,7 @@ internal class Overlays(private val context: Context) {
     fun setCurtainHidden(hidden: Boolean) {
         val v = curtain ?: return
         v.visibility = if (hidden) View.GONE else View.VISIBLE
+        glow?.visibility = if (hidden) View.GONE else View.VISIBLE
         setCurtainPassThrough(hidden)
     }
 
@@ -367,6 +387,7 @@ internal class Overlays(private val context: Context) {
         orbAnimator?.cancel()
         orbAnimator = null
         curtain?.let { runCatching { wm.removeView(it) } }
+        hideGlow()
         curtain = null
         curtainParams = null
         compact = false
@@ -485,6 +506,26 @@ internal class Overlays(private val context: Context) {
             canvas.drawOval(oval, paint)
             paint.color = ACCENT
             canvas.drawArc(oval, phase * 360f, 100f, false, paint)
+        }
+    }
+
+    /** The screen-edge glow: a thin mint frame whose light slowly travels round. */
+    private class GlowView(context: Context) : View(context) {
+        var phase = 0f
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val d = resources.displayMetrics.density
+            val w = width.toFloat(); val h = height.toFloat()
+            val inset = 2f * d
+            val rect = android.graphics.RectF(inset, inset, w - inset, h - inset)
+            val radius = 28f * d
+            paint.strokeWidth = 3f * d
+            paint.shader = android.graphics.SweepGradient(w / 2, h / 2,
+                intArrayOf(Color.argb(0, 94, 219, 166), Color.argb(200, 94, 219, 166), Color.argb(0, 94, 219, 166), Color.argb(90, 94, 219, 166), Color.argb(0, 94, 219, 166)),
+                floatArrayOf(0f, 0.2f, 0.5f, 0.75f, 1f)).apply {
+                setLocalMatrix(android.graphics.Matrix().apply { setRotate(phase * 360f, w / 2, h / 2) })
+            }
+            canvas.drawRoundRect(rect, radius, radius, paint)
         }
     }
 

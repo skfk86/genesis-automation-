@@ -184,7 +184,12 @@ class Agent(private val appContext: Context) {
         show(ChatHistory.load(appContext))
     }
 
+    /** Changes each time another chat is put on screen, so the list starts fresh (no leftover rows or animations). */
+    var chatVersion by mutableStateOf(0)
+        private set
+
     private fun show(saved: List<ChatItem>) {
+        chatVersion++
         items.clear()
         items += saved
         nextId = maxOf(nextId, (saved.maxOfOrNull { it.id } ?: 0L) + 1)

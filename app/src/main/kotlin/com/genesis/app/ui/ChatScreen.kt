@@ -81,7 +81,9 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
     var input by remember { mutableStateOf("") }
     var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
     LaunchedEffect(Unit) { while (true) { serviceOn = GenesisAccessibilityService.instance != null; agent.permissionsChanged(); delay(1500) } }
-    val listState = rememberLazyListState()
+    // One list per chat: reusing it across chats let the old chat's rows and their move animation
+    // draw on top of the new chat's (two chats overlapping after a switch).
+    val listState = remember(agent.chatVersion) { androidx.compose.foundation.lazy.LazyListState() }
     // Also when the last answer finishes: a long answer used to stay half hidden under the starter chips.
     val lastStatus = agent.items.lastOrNull()?.status
     LaunchedEffect(agent.items.size, lastStatus) {
@@ -138,6 +140,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         if (agent.items.isEmpty()) {
             EmptyState(Modifier.weight(1f))
         } else {
+            androidx.compose.runtime.key(agent.chatVersion) {
             val seen = remember { mutableSetOf<Any>() }
             LazyColumn(
                 state = listState,
@@ -153,6 +156,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                         if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) }, onStop = { agent.stop() })
                     }
                 }
+            }
             }
         }
 
@@ -187,13 +191,14 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) talk.start(talkScope)
             else askTalkMic.launch(android.Manifest.permission.RECORD_AUDIO)
         }
-        fun listen() = voice.start(input) { input = it }
+        // Speak, and it runs: the words show in the box while you talk and are sent when you stop.
+        fun listen() = voice.start(input, onText = { input = it }, onFinal = { send(it) })
         val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             if (ok) listen() else android.widget.Toast.makeText(ctx, "بدون إذن الميكروفون لا أستطيع سماعك", android.widget.Toast.LENGTH_LONG).show()
         }
         // Phones without an on-device speech service: fall back to Android's own voice screen.
         val voiceScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = it }
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { send(it) }
         }
         fun micPressed() {
             when {

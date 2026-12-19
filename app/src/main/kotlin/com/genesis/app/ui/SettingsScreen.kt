@@ -458,8 +458,14 @@ private fun VoiceCard() {
     var name by remember { mutableStateOf(Prefs.voiceName(context)) }
     var rate by remember { mutableStateOf(Prefs.voiceRate(context)) }
     var testing by remember { mutableStateOf<String?>(null) }
+    var speak by remember { mutableStateOf(Prefs.speakReplies(context)) }
     Card {
         Text("صوت المحادثة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("في المحادثة الصوتية: تتكلم، وأنا أفهم وأنفّذ طوالي. الرد بالصوت اختياري.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Segmented(listOf("أنفّذ وأكتب بس", "أرد بالصوت كمان"), if (speak) 1 else 0) { i ->
+            speak = i == 1; Prefs.setSpeakReplies(context, speak)
+        }
         Segmented(listOf("طبيعي (Groq)", "صوت الهاتف"), if (engine == "natural") 0 else 1) { i ->
             engine = if (i == 0) "natural" else "phone"; Prefs.setVoiceEngine(context, engine)
         }
