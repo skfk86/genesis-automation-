@@ -34,6 +34,10 @@ sealed interface DeviceAction {
     data class DoNotDisturb(val on: Boolean) : DeviceAction
     /** Opens an installed app by the name the owner used ("الماسنجر", "تلغرام"), from its launcher icon. */
     data class OpenApp(val name: String) : DeviceAction
+    /** Battery, charging, network and free storage, read from Android (nothing opens). */
+    object Status : DeviceAction
+    /** The owner's calendar events from [from] to [to] (local times), read from Android's calendar. [label] is Arabic ("بكرة"). */
+    data class ReadCalendar(val from: LocalDateTime, val to: LocalDateTime, val label: String) : DeviceAction
 }
 
 /**
@@ -141,6 +145,26 @@ object DeviceActions {
             }
             "do_not_disturb" -> DeviceAction.DoNotDisturb(a["on"]?.jsonPrimitive?.booleanOrNull ?: true)
             "open_app" -> DeviceAction.OpenApp(s("name").ifEmpty { throw Problem("name missing") }.take(60))
+            "device_status" -> DeviceAction.Status
+            "read_calendar" -> {
+                val today = now.toLocalDate()
+                val day = when (val d = s("day").lowercase()) {
+                    "", "today", "اليوم", "النهارده" -> today
+                    "tomorrow", "بكرة", "بكره", "غدا", "غداً" -> today.plusDays(1)
+                    "yesterday", "امس", "أمس" -> today.minusDays(1)
+                    else -> runCatching { java.time.LocalDate.parse(d.take(10)) }.getOrNull()
+                        ?: throw Problem("day must be today, tomorrow or a date like 2026-12-21")
+                }
+                val days = (i("days") ?: 1).coerceIn(1, 14)
+                val label = when {
+                    days > 1 -> "من ${day.dayOfMonth}/${day.monthValue} لمدة $days أيام"
+                    day == today -> "اليوم"
+                    day == today.plusDays(1) -> "بكرة"
+                    day == today.minusDays(1) -> "أمس"
+                    else -> "يوم ${day.dayOfMonth}/${day.monthValue}"
+                }
+                DeviceAction.ReadCalendar(day.atStartOfDay(), day.plusDays(days.toLong()).atStartOfDay(), label)
+            }
             else -> throw Problem("unknown device tool $tool")
         }
     }
@@ -200,6 +224,11 @@ object DeviceActions {
             "Official Android launch: no screen control and no accessibility service needed. Use it whenever the owner only wants an app opened; " +
             "use operate_phone only when something must be done inside the app.",
             mapOf("name" to ("string" to "The app's name as the owner said it")), listOf("name")),
+        spec("device_status", "Read the phone's battery level (%), whether it is charging, the network (Wi-Fi or mobile data) and free storage. " +
+            "Use it for «البطارية كم», «الشحن كم», «فاضل كم مساحة»; never open settings or drive the screen for this.", emptyMap()),
+        spec("read_calendar", "Read the owner's calendar events (title, time, place) for a day or a few days, without opening any app. " +
+            "Use it for «عندي شنو بكرة», «مواعيدي اليوم», «الأسبوع ده عندي شنو». Never open the calendar app to read it.",
+            mapOf("day" to ("string" to "today, tomorrow, or a date like 2026-12-21"), "days" to ("integer" to "How many days from that day, 1-14 (default 1)"))),
         spec("set_alarm", "Set an alarm in the phone's clock (official Android action, no screen control).",
             mapOf("hour" to ("integer" to "0-23"), "minute" to ("integer" to "0-59"), "label" to ("string" to "Optional name"),
                 "days" to ("string" to "Optional repeat days, comma list 1=Sunday..7=Saturday")), listOf("hour")),
@@ -210,7 +239,8 @@ object DeviceActions {
                 "end" to ("string" to "Optional end time ISO"), "location" to ("string" to "Optional place")), listOf("title", "start")),
         spec("navigate", "Start turn-by-turn navigation in Google Maps.", mapOf("destination" to ("string" to "Place or address"), "mode" to ("string" to "drive | walk | bike")), listOf("destination")),
         spec("show_on_map", "Show a place or search (e.g. 'pharmacies near me') on the map.", mapOf("query" to ("string" to "What to show")), listOf("query")),
-        spec("youtube", "Open YouTube on a search (to play a video, a song, a lesson).", mapOf("query" to ("string" to "What to search")), listOf("query")),
+        spec("youtube", "Open the YouTube app on a search page. When the owner wants a video found, picked or shown («اعرض لي أحسن فيديو», «لقيني شرح»), " +
+            "use find_videos instead and answer with the best one; use this only to open YouTube itself.", mapOf("query" to ("string" to "What to search")), listOf("query")),
         spec("open_link", "Open a web link in the browser or its app.", mapOf("url" to ("string" to "https link")), listOf("url")),
         spec("dial", "Open the phone dialer with a number filled in (the owner presses call).", mapOf("number" to ("string" to "Phone number")), listOf("number")),
         spec("compose_sms", "Open an SMS ready to send (the owner presses send).", mapOf("number" to ("string" to "Phone number"), "text" to ("string" to "Message")), listOf("number", "text")),

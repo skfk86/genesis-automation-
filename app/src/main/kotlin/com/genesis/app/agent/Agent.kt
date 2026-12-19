@@ -93,6 +93,8 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     var offerSetup by mutableStateOf(false)
     /** Offer Android's "photos and videos" permission; after it is allowed, [retry] is sent again. */
     var offerMediaAccess by mutableStateOf(false)
+    /** Offer Android's "calendar" permission (read only); after it is allowed, [retry] is sent again. */
+    var offerCalendarAccess by mutableStateOf(false)
     var retry: String? = null
     /** Offer a shortcut to Android's "notification access" screen (needed for auto-reply). */
     var offerNotificationAccess by mutableStateOf(false)
@@ -374,6 +376,17 @@ class Agent(private val appContext: Context) {
             items += ChatItem(nextId++, fromUser = false, status = Status.DONE,
                 text = if (saved == null) "الذاكرة ممتلئة (${com.genesis.extensions.MemoryRank.MAX_FACTS} معلومة). احذف بعضها من الإعدادات ← الذاكرة ثم أعد المحاولة."
                 else "حفظتُ ذلك في ذاكرتي: «$fact».\nسأستعمله متى احتجته. تجده وتحذفه من الإعدادات ← الذاكرة.")
+            ChatHistory.save(appContext, items)
+            return
+        }
+        // The "إلغاء الجدولة" button under a scheduled task (or the same words typed).
+        CANCEL_SCHEDULED.find(text.trim())?.let { m ->
+            items += ChatItem(nextId++, fromUser = true, text = typed)
+            val id = m.groupValues[1].toLongOrNull()
+            val task = Scheduler.all(appContext).firstOrNull { it.id == id }
+            if (task != null) Scheduler.cancel(appContext, task.id)
+            items += ChatItem(nextId++, fromUser = false, status = Status.DONE,
+                text = if (task == null) "ما لقيت المهمة دي في المجدولة: يمكن اتنفّذت أو اتلغت قبل كدا." else "ألغيتُ المهمة المجدولة: «${task.command}». ما حيتنفّذ شيء.")
             ChatHistory.save(appContext, items)
             return
         }
@@ -679,6 +692,16 @@ class Agent(private val appContext: Context) {
             RunResult.FAILED -> failureText(r, c.contact)
         }
         offerChoices(r, reply, c.contact) { name -> "أرسل لـ $name: ${c.message}" }
+        // The full name is not saved ("مناهل القاسم"), but the first name is ("مناهل اختي"): offer it, never guess.
+        if (r.result == RunResult.FAILED && reply.choices.isEmpty() && r.steps.lastOrNull()?.label == WhatsAppRecipes.STEP_PICK) {
+            val similar = ContactsLookup.similarNames(appContext, c.contact)
+            if (similar.isNotEmpty()) {
+                Prefs.setPendingPick(appContext, c.contact, similar)
+                reply.text = "«${c.contact}» ما محفوظ بالاسم ده في واتساب. " +
+                    (if (similar.size == 1) "تقصد «${similar[0]}»؟ اضغط الاسم وأكمل." else "تقصد واحد من دول؟")
+                similar.forEach { reply.choices += it to "أرسل لـ $it: ${c.message}" }
+            }
+        }
         finish(r, reply)
     }
 
@@ -1246,7 +1269,8 @@ class Agent(private val appContext: Context) {
         }
         val task = Scheduler.add(appContext, s.at.toInstant().toEpochMilli(), s.command, s.repeatDays)
         val whenText = Scheduler.describe(task)
-        reply.text = "تمت الجدولة ⏰ $whenText\n$what\n\nيجب أن يكون الهاتف مفتوح القفل وقتها، وإلا أنفّذها فور فتحه. للإلغاء: الإعدادات ← المهام المجدولة."
+        reply.text = "تمت الجدولة ⏰ $whenText\n$what\n\nلازم يكون التلفون مفتوح القفل وقتها، وإلا أنفّذها أول ما تفتحه."
+        reply.choices += "إلغاء الجدولة" to "ألغِ المهمة المجدولة رقم ${task.id}"
         reply.status = Status.DONE
     }
 
@@ -1387,6 +1411,9 @@ class Agent(private val appContext: Context) {
                 val action = try { com.genesis.extensions.DeviceActions.build(spec.name, args) }
                     catch (e: com.genesis.extensions.DeviceActions.Problem) { return@dev ToolResult(e.message.orEmpty(), isError = true) }
                 val out = withContext(Dispatchers.Main) { DeviceRunner(GenesisAccessibilityService.instance ?: appContext).run(action) }
+                if (out.needsCalendar) main.post { reply.offerCalendarAccess = true; reply.retry = text }
+                // Event titles can come from other people's invites: they reach the model as data.
+                if (spec.name == "read_calendar" && out.ok) return@dev ToolResult("DONE:\n" + AgentGuard.asData("تقويم الهاتف · قد يحوي دعوات من أشخاص آخرين", out.text))
                 // Say an app opened only once it is really on screen (when the service can see the screen).
                 if (out.ok && out.pkg != null) {
                     val service = GenesisAccessibilityService.instance
@@ -1480,7 +1507,8 @@ class Agent(private val appContext: Context) {
         }
         val loop = ToolLoop(ai, maxRouted = if (((ai as? com.genesis.extensions.FailoverChat)?.primary ?: ai) is AnthropicChat) 12 else 8)
         val skills = ExtensionStore.activeSkills(appContext)
-        var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (open_app, set_alarm, set_timer, " +
+        var context = ownerContext(text) + "\n\nHow to act, in this order: (1) the phone's official tools (device_status for battery/network/storage, " +
+            "read_calendar to read the calendar, open_app, set_alarm, set_timer, " +
             "add_calendar_event, navigate, show_on_map, youtube, open_link, dial, compose_sms, open_settings, flashlight, set_volume, " +
             "do_not_disturb) and the owner's connectors; (2) phone_command for WhatsApp, email and messages (WhatsApp ONLY: when the owner " +
             "names Messenger, Telegram, Facebook, Instagram, imo or another app, use operate_phone with that app's name and never WhatsApp); " +
@@ -1521,7 +1549,7 @@ class Agent(private val appContext: Context) {
         reply.asked = !result.stopped && result.text.trimEnd().takeLast(160).let { it.contains('؟') || it.contains('?') }
         // Names to pick from stay only when the answer still asks; after a done task they would read as a new question.
         if (reply.asked && reply.choices.isEmpty()) reply.choices += pendingChoices.take(4)
-        if (reply.offerNotificationAccess || reply.offerSetup) reply.status = Status.NEEDS_YOU
+        if (reply.offerNotificationAccess || reply.offerSetup || reply.offerCalendarAccess) reply.status = Status.NEEDS_YOU
     }
 
     /** Triggers ("when X happens, do Y") and saved routines, as tools of the agent loop. */
@@ -1612,6 +1640,7 @@ class Agent(private val appContext: Context) {
         const val VOICE_PREFIX = "genesis-voice-"
         private const val OPERATE_LABEL = "أستخدم تطبيقات الهاتف"
         private const val SAVE_COMMAND = "احفظ آخر مهمة كروتين"
+        private val CANCEL_SCHEDULED = Regex("^(?:ألغِ|ألغ|الغ|الغي|ألغي) المهمة المجدولة رقم (\\d{6,})$")
         private const val DELETE_CHAT_CONFIRMED = "نعم، احذف هذه الدردشة"
         private val NEW_CHAT = Regex("^(?:/?(?:دردشة|دردشه|محادثة|محادثه|شات)\\s+(?:جديدة|جديده|جديد)|(?:ابدأ|ابدا|إبدأ|افتح|اعمل|أعمل|سوي)\\s+(?:دردشة|دردشه|محادثة|محادثه|شات)\\s+(?:جديدة|جديده|جديد)|new\\s+chat)[\\s.!؟?]*$", RegexOption.IGNORE_CASE)
         private val DELETE_CHAT = Regex("^(?:احذف|إحذف|امسح|إمسح|نظف|نظّف|فضي|فضّي)\\s+(?:(?:كل\\s+)?(?:محتوى|محتوي)\\s+)?(?:هذه\\s+|هذي\\s+|دي\\s+)?(?:ال)?(?:دردشة|دردشه|محادثة|محادثه|شات)(?:\\s+(?:دي|هذه|هذي|كلها|كله))?[\\s.!؟?]*$|^(?:clear|delete)\\s+(?:this\\s+)?chat[\\s.!?]*$", RegexOption.IGNORE_CASE)

@@ -172,7 +172,10 @@ jobs:
           # What the in-app updater checks: newer versionCode, then the file's SHA-256 after download.
           CODE="$code" NAME="$name" SHA="$sha" SIZE="$(stat -c %s genesis.apk)" python3 -c '
           import json, os
-          notes = os.environ.get("COMMIT_MESSAGE", "").split("\n")[0][:300]
+          import re
+          lines = [l.strip() for l in os.environ.get("COMMIT_MESSAGE", "").split("\n") if l.strip()]
+          first = re.sub(r"^Merge pull request #\d+(?: from \S+)?:?\s*", "", lines[0]) if lines else ""
+          notes = (first or (lines[1] if len(lines) > 1 else ""))[:300]
           json.dump({"versionCode": int(os.environ["CODE"]), "versionName": os.environ["NAME"],
                      "sha256": os.environ["SHA"], "size": int(os.environ["SIZE"]), "notes": notes,
                      "commit": os.environ["GITHUB_SHA"]}, open("version.json", "w"), ensure_ascii=False)'
