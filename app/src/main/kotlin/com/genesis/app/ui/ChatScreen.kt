@@ -71,13 +71,16 @@ private fun suggestions(last: String?): List<String> = buildList {
         add("أرسل لـ$last: ")
         add("اقترح رد على $last")
     }
+    add("ابحث بحثاً عميقاً عن ")
+    add("اعمل لي تطبيقاً لـ")
     add("البطارية كم؟")
     add("صحّيني الساعة 6 الصباح")
 }
 
 @Composable
-fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit) {
+fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit, onOpenLibrary: () -> Unit = {}, onOpenReport: (String) -> Unit = {}) {
     var input by remember { mutableStateOf("") }
+    LaunchedEffect(agent.draft) { agent.draft?.let { input = it; agent.draft = null } }
     var aiOn by remember { mutableStateOf(agent.hasAi()) }
     LaunchedEffect(Unit) { while (true) { aiOn = agent.hasAi(); agent.permissionsChanged(); delay(1500) } }
     // One list per chat: reusing it across chats let the old chat's rows and their move animation
@@ -97,7 +100,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
 
     var showChats by remember { mutableStateOf(false) }
     val headerCtx = androidx.compose.ui.platform.LocalContext.current
-    if (showChats) ChatsSheet(agent) { showChats = false }
+    if (showChats) ChatsSheet(agent, onOpenLibrary) { showChats = false }
     Column(Modifier.fillMaxSize().imePadding()) {
         // Header
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -139,13 +142,14 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                     val appear = remember { androidx.compose.animation.core.Animatable(if (item.id in seen) 1f else 0f) }
                     LaunchedEffect(item.id) { seen += item.id; appear.animateTo(1f, androidx.compose.animation.core.tween(320)) }
                     Box(Modifier.animateItem().graphicsLayer { alpha = appear.value; translationY = (1f - appear.value) * 18.dp.toPx() }) {
-                        if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) }, onStop = { agent.stop() })
+                        if (item.fromUser) UserBubble(item.text) else AgentReply(item, onOpenSetup, onChoice = { agent.submit(it) }, onStop = { agent.stop() }, onOpenReport = onOpenReport)
                     }
                 }
             }
             }
         }
 
+        BrowserPill(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
         if (!agent.busy) {
             val ctxChips = androidx.compose.ui.platform.LocalContext.current
             val chips = remember(agent.items.size) { suggestions(Prefs.lastContact(ctxChips)) }
@@ -374,7 +378,7 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
-private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit, onStop: () -> Unit = {}) {
+private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (String) -> Unit, onStop: () -> Unit = {}, onOpenReport: (String) -> Unit = {}) {
     val working = item.status == Status.WORKING || item.status == Status.THINKING
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Orb(32.dp, active = working)
@@ -384,6 +388,7 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
             if (item.steps.isNotEmpty() || working) ThinkingPanel(item)
             MarkdownText(item.text, color = statusColor(item.status))
             if (!working) com.genesis.extensions.YouTube.ids(item.text).forEach { id -> VideoCard(id) }
+            if (!working) item.made.forEach { MadeCard(it, onOpenReport) }
             if (working && item.approval == null) {
                 Box(
                     Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))

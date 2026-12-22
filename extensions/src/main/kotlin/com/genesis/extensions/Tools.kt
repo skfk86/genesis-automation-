@@ -43,3 +43,12 @@ object ToolNames {
         return if ("properties" in raw) raw else JsonObject(raw + ("properties" to JsonObject(emptyMap())))
     }
 }
+
+/** Short way to write a schema whose fields are all text. */
+internal object Schemas {
+    fun obj(props: Map<String, String>, required: List<String>): JsonObject = buildJsonObject {
+        put("type", "object")
+        putJsonObject("properties") { props.forEach { (k, d) -> putJsonObject(k) { put("type", "string"); put("description", d) } } }
+        put("required", kotlinx.serialization.json.JsonArray(required.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+    }
+}

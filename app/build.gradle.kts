@@ -12,8 +12,8 @@ android {
         applicationId = "com.genesis.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 55
-        versionName = "0.36.0-calm"
+        versionCode = 57
+        versionName = "0.38.0-calm"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

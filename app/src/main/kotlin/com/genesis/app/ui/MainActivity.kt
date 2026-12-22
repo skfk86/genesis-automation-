@@ -26,6 +26,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.genesis.app.agent.Agent
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { visible = false; super.onStop() }
+
+    companion object {
+        /** GENESIS is on screen now; when it is not, a question or a finished job also shows as a notification. */
+        @Volatile internal var visible = false
+            private set
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -52,7 +61,7 @@ private fun ComponentActivity.askForNotificationsOnce() {
         .launch(android.Manifest.permission.POST_NOTIFICATIONS)
 }
 
-private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS }
+private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS, LIBRARY, REPORT }
 
 internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
@@ -180,6 +189,12 @@ private fun AppRoot() {
     val context = LocalContext.current
     val agent = remember { Agent.get(context) }
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
+    // Where the library and a report go back to, and which report is open.
+    var libraryFrom by remember { mutableStateOf(Screen.CHAT) }
+    var reportFrom by remember { mutableStateOf(Screen.LIBRARY) }
+    var report by remember { mutableStateOf("") }
+    fun openLibrary(from: Screen) { libraryFrom = from; screen = Screen.LIBRARY }
+    fun openReport(id: String, from: Screen) { report = id; reportFrom = from; screen = Screen.REPORT }
     // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
     androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
     // Screens slide in from the reading side and fade, so moving between them feels like one app.
@@ -197,11 +212,20 @@ private fun AppRoot() {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Calm.Bg)) {
     when (current) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
-        Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
+        Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP },
+            onOpenLibrary = { openLibrary(Screen.CHAT) }, onOpenReport = { openReport(it, Screen.CHAT) })
+        Screen.LIBRARY -> {
+            BackHandler { screen = libraryFrom }
+            LibraryScreen(onBack = { screen = libraryFrom }, onOpenReport = { openReport(it, Screen.LIBRARY) }, onAsk = { agent.draft = it; screen = Screen.CHAT })
+        }
+        Screen.REPORT -> {
+            BackHandler { screen = reportFrom }
+            ReportScreen(report, onBack = { screen = reportFrom })
+        }
         Screen.SETTINGS -> {
             BackHandler { screen = Screen.CHAT }
             SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY },
-                onOpenExtensions = { screen = Screen.EXTENSIONS })
+                onOpenExtensions = { screen = Screen.EXTENSIONS }, onOpenLibrary = { openLibrary(Screen.SETTINGS) })
         }
         Screen.EXTENSIONS -> {
             BackHandler { screen = Screen.SETTINGS }
@@ -214,4 +238,6 @@ private fun AppRoot() {
     }
     }
     }
+    // Over every screen: the web operator, while it works.
+    BrowserPanel(agent)
 }

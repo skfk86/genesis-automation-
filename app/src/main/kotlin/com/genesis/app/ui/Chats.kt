@@ -53,7 +53,7 @@ internal fun HeaderButton(icon: String, label: String, onClick: () -> Unit) {
  * (asked first, because it cannot be undone).
  */
 @Composable
-internal fun ChatsSheet(agent: Agent, onDismiss: () -> Unit) {
+internal fun ChatsSheet(agent: Agent, onOpenLibrary: () -> Unit, onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var confirm by remember { mutableStateOf<ChatHistory.Info?>(null) }
     val current = remember(agent.chats.toList()) { agent.currentChatId() }
@@ -86,6 +86,18 @@ internal fun ChatsSheet(agent: Agent, onDismiss: () -> Unit) {
                     Glyph(AppIcons.PLUS, Calm.OnAccent, 20.dp)
                     Spacer(Modifier.width(10.dp))
                     Text("دردشة جديدة", color = Calm.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Calm.Surface2)
+                        .clickable { onDismiss(); onOpenLibrary() }.padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(AppIcons.glyphs.getValue("projects").first, Calm.Accent, 20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("مكتبتي", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("تطبيقاتي المصغّرة وتقارير البحث", color = Calm.Muted, fontSize = 12.sp)
+                    }
                 }
                 if (agent.chats.isEmpty()) {
                     Text("لسه ما في دردشات محفوظة.", color = Calm.Muted, fontSize = 13.sp, modifier = Modifier.padding(18.dp))

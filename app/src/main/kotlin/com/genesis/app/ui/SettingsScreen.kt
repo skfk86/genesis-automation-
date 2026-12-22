@@ -64,7 +64,7 @@ private enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}, onOpenLibrary: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
@@ -110,6 +110,8 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
 
                 NavGroup {
                     NavRow(AppIcons.HISTORY, Calm.Accent, "سجل المهام", "كل ما فعلتُه، ومتى، وهل نجح", onClick = onOpenHistory)
+                    NavDivider()
+                    NavRow(AppIcons.glyphs.getValue("projects").first, 0xFF7FB2F0.toColorLong(), "مكتبتي", "تطبيقاتك المصغّرة وتقارير البحث", onClick = onOpenLibrary)
                     NavDivider()
                     NavRow(AppIcons.PUZZLE, 0xFFB49CFF.toColorLong(), "المهارات والموصلات", "GitHub وخوادم MCP ومهارات جديدة", onClick = onOpenExtensions)
                 }
@@ -469,10 +471,17 @@ private fun AgentPage() {
         )
     }
     Card {
-        Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("البحث والتصفح في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
-        Text("يبحث ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
+        Text("يبحث ويقرأ الصفحات، ويكتب تقارير بمصادرها، ويستعمل المواقع في متصفحه الخاص وأنت تشاهده. يسألك قبل أي إرسال أو شراء، " +
+            "ولا يكتب كلمات مرورك: تكتبها أنت. لا يفتح مواقع البنوك والمحافظ.",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Text("امسح بيانات المتصفح (تسجيل الدخول وملفات المواقع)", color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                val busy = com.genesis.app.web.WebSession.view != null
+                if (!busy) com.genesis.app.web.WebSession.clearData(context)
+                android.widget.Toast.makeText(context, if (busy) "المتصفح يعمل الآن. أوقف المهمة أولاً." else "مسحتُ بيانات المواقع. تطبيقاتك المصغّرة كما هي.", android.widget.Toast.LENGTH_LONG).show()
+            }.padding(vertical = 10.dp))
     }
     Card {
         Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
