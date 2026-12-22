@@ -177,6 +177,21 @@ open class FactFile(private val name: String, private val dropOldestWhenFull: Bo
         return fact
     }
 
+    /** A saved fact and the older one it took the place of, if any. */
+    class Saved(val fact: com.genesis.extensions.MemoryFact, val old: com.genesis.extensions.MemoryFact? = null)
+
+    /** Saves [text], in place of [replaces] or of the same fact with an old number. Null when full. */
+    @Synchronized fun put(c: Context, text: String, about: String? = null, replaces: Long? = null): Saved? {
+        val list = all(c)
+        com.genesis.extensions.MemoryUpdate.same(text, list)?.let { return Saved(it) }
+        val old = replaces?.let { id -> list.firstOrNull { it.id == id } } ?: com.genesis.extensions.MemoryUpdate.outdated(text, list)
+            ?: return add(c, text, about)?.let { Saved(it) }
+        val fact = old.copy(text = text.trim().take(400), about = about?.trim()?.take(40)?.takeIf { it.isNotEmpty() } ?: old.about,
+            createdAt = System.currentTimeMillis())
+        write(c, list.map { if (it.id == old.id) fact else it })
+        return Saved(fact, old)
+    }
+
     @Synchronized fun delete(c: Context, id: Long) = write(c, all(c).filterNot { it.id == id })
 
     private fun write(c: Context, list: List<com.genesis.extensions.MemoryFact>) {
@@ -240,3 +255,6 @@ object PeopleStore {
 
 /** Lessons from failed tasks and the owner's corrections; the oldest go when it is full. */
 object LessonStore : FactFile("lessons.json", dropOldestWhenFull = true)
+
+/** What the operator learned in each app ([com.genesis.extensions.MemoryFact.about] is the app's package). */
+object AppNoteStore : FactFile("app-notes.json", dropOldestWhenFull = true)

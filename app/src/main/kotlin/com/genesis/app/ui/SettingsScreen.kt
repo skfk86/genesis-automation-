@@ -297,6 +297,24 @@ private fun MemoryPage() {
             }
         }
     }
+    var notes by remember { mutableStateOf(com.genesis.app.agent.AppNoteStore.all(context)) }
+    if (notes.isNotEmpty()) Card {
+        Text("تعلّمتُ من التطبيقات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("حين لا يعمل زر وينجح غيره أتذكّر ذلك، فأختار الصحيح من أول مرة.", color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        notes.sortedByDescending { it.createdAt }.take(40).forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val app = remember(f.about) { runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(f.about.orEmpty(), 0)).toString() } }.getOrDefault(f.about.orEmpty()) }
+                    Text(app, color = Calm.Accent, fontSize = 12.sp)
+                    Text(com.genesis.extensions.AppLearner.arabic(f.text), color = Calm.Text, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+                Pill("احذف", danger = true) { com.genesis.app.agent.AppNoteStore.delete(context, f.id); notes = com.genesis.app.agent.AppNoteStore.all(context) }
+            }
+        }
+    }
 }
 
 @Composable
