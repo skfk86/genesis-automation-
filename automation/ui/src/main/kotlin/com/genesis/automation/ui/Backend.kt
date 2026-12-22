@@ -7,7 +7,8 @@ enum class ScrollDirection { FORWARD, BACKWARD }
 
 /** The fixed set of things the engine can do on screen. Nothing outside this list is possible. */
 sealed interface UiOp {
-    data class Tap(val target: UiElement) : UiOp
+    /** [byTouch]: a real touch at the element's place, for apps that ignore the click action. */
+    data class Tap(val target: UiElement, val byTouch: Boolean = false) : UiOp
     data class SetText(val target: UiElement, val text: String) : UiOp
     data class Scroll(val container: UiElement?, val direction: ScrollDirection) : UiOp
     data object Back : UiOp

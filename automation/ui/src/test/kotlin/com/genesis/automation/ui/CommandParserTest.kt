@@ -15,6 +15,8 @@ class CommandParserTest {
         assertEquals(send("أحمد", "الاجتماع غداً"), CommandParser.parse("قل لأحمد أن الاجتماع غداً"))
         assertEquals(send("ليلى", "وصلت"), CommandParser.parse("ابعث لليلى على الواتساب، وصلت"))
         assertEquals(send("أمي", "أنا في الطريق"), CommandParser.parse("أرسل لـ أمي: أنا في الطريق"))
+        // «لي» (to me) is not the start of a name: ليوسف is «ل + يوسف».
+        assertEquals(send("يوسف", "مرحبا"), CommandParser.parse("أرسل ليوسف: مرحبا"))
     }
 
     @Test
@@ -110,6 +112,12 @@ class CommandParserTest {
         val toHer = Followups.resolve(CommandParser.parse("أرسل لها: وصلت"), "سناء القاسم", "مرحبا") as AgentCommand.SendMessage
         assertEquals("سناء القاسم", toHer.contact); assertEquals("وصلت", toHer.message)
         assertEquals(null, Followups.resolve(again, null, null))
+        // A choice or a scheduled task written with the name is read back as the same command.
+        listOf(send("ها", "وصلت البيت"), AgentCommand.ReadChat("ها"), AgentCommand.AutoReply("ها", 45), AgentCommand.SuggestReplies("ها"),
+            AgentCommand.StopAutoReplyFor("ها"), AgentCommand.SendVoice("ها", "تصبحي على خير"), AgentCommand.SendMedia("ها", MediaKind.PHOTO, 3, "من الرحلة"),
+            AgentCommand.SendMedia("ها", MediaKind.SCREENSHOT, 1)).forEach { c ->
+            assertEquals(Followups.resolve(c, "سناء القاسم", null), CommandParser.parse(Followups.say(c, "سناء القاسم")!!))
+        }
         val normal = CommandParser.parse("أرسل لأحمد: مرة أخرى سأتأخر")
         assertEquals(normal, Followups.resolve(normal, "سناء", "مرحبا"))
     }

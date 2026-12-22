@@ -194,7 +194,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     }
 
     private suspend fun performOp(op: UiOp): OpResult = when (op) {
-        is UiOp.Tap -> tap(op.target)
+        is UiOp.Tap -> tap(op.target, op.byTouch)
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
@@ -203,9 +203,9 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         is UiOp.LaunchApp -> op.share?.let { share(op.packageName, it) } ?: launch(op.packageName, op.fresh, op.uri)
     }
 
-    private suspend fun tap(target: UiElement): OpResult {
+    private suspend fun tap(target: UiElement, byTouch: Boolean): OpResult {
         val node = findLive(target) ?: return OpResult(false, "element no longer on screen")
-        if (NodeMapper.clickNodeOrAncestor(node)) return OpResult(true, "click action")
+        if (!byTouch && NodeMapper.clickNodeOrAncestor(node)) return OpResult(true, "click action")
         val b = target.bounds
         return OpResult(gestureTap(b.centerX.toFloat(), b.centerY.toFloat()), "gesture tap")
     }

@@ -145,7 +145,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                         "${com.genesis.app.agent.RoutineStore.all(context).size} روتين · ${com.genesis.app.agent.TriggerStore.all(context).size} محفّز") { page = SettingsPage.ROUTINES }
                     NavDivider()
                     NavRow(AppIcons.INFO, 0xFFB49CFF.toColorLong(), "الذاكرة",
-                        "${com.genesis.app.agent.MemoryStore.all(context).size} معلومة طلبتَ أن أتذكرها") { page = SettingsPage.MEMORY }
+                        "${com.genesis.app.agent.PeopleStore.all(context).size} من ناسك · ${com.genesis.app.agent.MemoryStore.all(context).size} معلومة") { page = SettingsPage.MEMORY }
                 }
 
                 GroupLabel("التطبيق")
@@ -241,7 +241,31 @@ private fun JobModelsCard(provider: AiProvider) {
 private fun MemoryPage() {
     val context = LocalContext.current
     var facts by remember { mutableStateOf(com.genesis.app.agent.MemoryStore.all(context)) }
+    var people by remember { mutableStateOf(com.genesis.app.agent.PeopleStore.all(context)) }
     Card {
+        Text("ناسك", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("من تتعامل معهم، حتى أفهم «لها» و«له» و«أختي». محفوظون على هاتفك فقط. لتعرّفني بشخص اكتب في المحادثة: سناء أختي",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        people.filter { it.times > 0 || it.relation != null }.sortedWith(compareByDescending<com.genesis.extensions.Person> { it.relation != null }.thenByDescending { it.lastAt }).take(40).forEach { p ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(p.name, color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val about = listOfNotNull(
+                        com.genesis.extensions.Relations.labelled(p.relation)?.arabicOwner,
+                        when (p.gender) { com.genesis.extensions.Gender.FEMALE -> "«لها»"; com.genesis.extensions.Gender.MALE -> "«له»"; null -> null },
+                        p.lastAt.takeIf { it > 0 }?.let { "آخر تعامل " + android.text.format.DateUtils.getRelativeTimeSpanString(it) },
+                    ).joinToString(" · ")
+                    if (about.isNotEmpty()) Text(about, color = Calm.Muted, fontSize = 12.sp)
+                }
+                Pill("انسَ", danger = true) { com.genesis.app.agent.PeopleStore.delete(context, p.name); people = com.genesis.app.agent.PeopleStore.all(context) }
+            }
+        }
+    }
+    Card {
+        Text("معلومات أتذكرها", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         if (facts.isEmpty()) {
             PageHint("لا شيء في ذاكرتي بعد. اكتب في المحادثة مثلاً:\nتذكّر أن أحمد هو أخي ورقمه في الواتساب باسم حمادة\nتذكّر أني أفضّل الردود القصيرة\nأستعمل هذه المعلومات متى احتجتها، ولا أرسلها لأحد، ولا تستطيع أن تأمرني بإرسال أو حذف.")
         }
