@@ -276,6 +276,9 @@ class Agent(private val appContext: Context) {
         main.post { items += ChatItem(nextId++, fromUser = false, text = "ℹ️ $from وصل حده المجاني أو تعطّل، فأكملتُ عبر $to تلقائياً.", status = Status.DONE) }
     }
 
+    /** A key for at least one AI is saved (the header's "وكيل ذكي"). */
+    fun hasAi(): Boolean = AiProvider.chain(secrets, appContext).any { secrets.has(it.secret) }
+
     /** "Groq openai/gpt-oss-120b" or "none": for the task history's details. */
     private fun aiSummary(): String =
         AiProvider.chain(secrets, appContext).filter { secrets.has(it.secret) }
@@ -615,7 +618,11 @@ class Agent(private val appContext: Context) {
             return
         }
         if (GenesisAccessibilityService.instance == null) {
-            reply.text = "أحتاج تفعيل «خدمة تسهيل الاستخدام» لأعمل داخل واتساب. اضغط «الإعداد» وسأرشدك."
+            // Without screen control a message can still go: from its notification, or WhatsApp opened on the chat
+            // with the words already typed (the owner presses send). Only what truly needs the screen asks for the service.
+            if (command is AgentCommand.SendMessage && sendWithoutScreen(command, pkg, reply, autoOk)) return
+            reply.text = "ما بقدر أعمل دي هسي: محتاجة أتحكم في التلفون جوه واتساب، وده ما بيحصل إلا بتفعيل «خدمة إمكانية الوصول» لـ GENESIS. " +
+                "اضغط «الإعداد» وفعّلها، وبعدها أعيد الطلب."
             reply.status = Status.NEEDS_YOU
             reply.offerSetup = true
             return
@@ -631,6 +638,29 @@ class Agent(private val appContext: Context) {
             AgentCommand.Missed, is AgentCommand.SuggestReplies, is AgentCommand.SaveAlias, is AgentCommand.ReplyEmail, is AgentCommand.AutoReplyStyle,
             is AgentCommand.SendMedia, is AgentCommand.SendVoice -> Unit
         }
+    }
+
+    /**
+     * A message with the screen service off: reply from the person's WhatsApp notification when there is one
+     * (asks first, as always). False otherwise: then GENESIS says plainly it cannot send without the service
+     * (the owner's choice, Dec 19: no half-way "I typed it, you press send").
+     */
+    private suspend fun sendWithoutScreen(c: AgentCommand.SendMessage, pkg: String, reply: ChatItem, autoApprove: Boolean): Boolean {
+        val chat = if (AutoReply.hasAccess(appContext)) NotificationChats.find(c.contact) else null
+        if (chat != null && NameMatch.same(chat.title, c.contact)) {
+            if (!autoApprove && !askInApp(reply, "أرسل لـ ${chat.title}: «${c.message}»؟\n(من الإشعار مباشرة، بدون فتح واتساب)")) {
+                reply.text = "لم أرسل شيئاً، كما طلبت."
+                reply.status = Status.STOPPED
+                return true
+            }
+            if (!Engine.reserveSend()) { tooMany(reply); return true }
+            if (NotificationChats.send(appContext, chat, c.message)) {
+                reply.text = "تم ✓ أرسلتُ لـ ${chat.title}: «${c.message}» من الإشعار مباشرة."
+                reply.status = Status.DONE
+                return true
+            }
+        }
+        return false
     }
 
     private suspend fun send(c0: AgentCommand.SendMessage, pkg: String, reply: ChatItem, autoApprove: Boolean) {
@@ -1441,6 +1471,12 @@ class Agent(private val appContext: Context) {
         val operate = BoundTool(operateSpec) operate@{ args ->
             val goal = args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (goal.isEmpty()) return@operate ToolResult("goal is empty", isError = true)
+            if (GenesisAccessibilityService.instance == null) {
+                main.post { reply.offerSetup = true }
+                return@operate ToolResult("FAILED: the accessibility service («خدمة إمكانية الوصول») is off, so I cannot control the phone. " +
+                    "A «الإعداد» button is shown under your answer. Do every other part with the other tools, then say plainly: you cannot do " +
+                    "this part, because it needs control of the phone, which only works after turning on the accessibility service for GENESIS.", isError = true)
+            }
             val events = object : PhoneDriver.Events {
                 override fun step(label: String) {
                     reply.trace.add("operator", label)
@@ -1522,6 +1558,9 @@ class Agent(private val appContext: Context) {
             "names Messenger, Telegram, Facebook, Instagram, imo or another app, use operate_phone with that app's name and never WhatsApp); " +
             (if (screen == "off") "screen control is switched OFF by the owner: if nothing else can do it, say so and suggest turning it on in Settings."
              else "(3) operate_phone (screen control) ONLY when no tool above can do the job.") +
+            (if (GenesisAccessibilityService.instance == null) "\nThe screen service is OFF now: reach the goal with the tools that need no screen " +
+                "(official Android tools, web, YouTube, calendar, device_status; phone_command can still reply from a WhatsApp notification). " +
+                "When a part needs control of the phone, say plainly you cannot do it until the accessibility service is on." else "") +
             (Prefs.lastContact(appContext)?.let { "\nThe person handled last (who «له/لها/معه/عليه/him/her» means unless the owner names someone else): $it." }.orEmpty())
         if (plan) {
             // Plan mode: write the plan, show it, and do nothing until the person says go.

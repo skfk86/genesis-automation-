@@ -182,5 +182,5 @@ jobs:
           cat version.json
           gh release delete prototype --yes --cleanup-tag || true
           gh release create prototype genesis.apk genesis-test-chat.apk version.json --prerelease --target "$GITHUB_SHA" \
-            --title "GENESIS $name (WhatsApp agent, testing)" \
-            --notes "Calm design WhatsApp agent for on-device testing. Install genesis.apk only (the test chat app is for automated tests). Commit $GITHUB_SHA. SHA-256: app $sha, test chat $sha2"
+            --title "GENESIS $name (AI agent, testing)" \
+            --notes "Calm design AI agent for on-device testing. Install genesis.apk only (the test chat app is for automated tests). Commit $GITHUB_SHA. SHA-256: app $sha, test chat $sha2"
