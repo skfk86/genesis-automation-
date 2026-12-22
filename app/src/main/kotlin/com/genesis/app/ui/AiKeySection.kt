@@ -49,15 +49,26 @@ import kotlinx.coroutines.launch
 internal enum class AiProvider(
     val label: String, val secret: String, val keyUrl: String, val note: String,
     val endpoint: String?, val defaultModel: String,
+    /** Has a free tier with the person's own account (shown in the free list). */
+    val free: Boolean = false,
 ) {
     GROQ("Groq", SecretStore.GROQ_KEY, "https://console.groq.com/keys", "سريع جداً، ويمكن البدء مجاناً",
-        GroqModel.ENDPOINT, GroqModel.DEFAULT_MODEL),
+        GroqModel.ENDPOINT, GroqModel.DEFAULT_MODEL, free = true),
     CLAUDE("Claude", SecretStore.CLAUDE_KEY, "https://console.anthropic.com/settings/keys", "أدق في الفهم، مدفوع",
         null, "claude-opus-5-5"),
     OPENROUTER("OpenRouter", SecretStore.OPENROUTER_KEY, "https://openrouter.ai/settings/keys", "مئات النماذج بمفتاح واحد، منها نماذج مجانية",
-        "https://openrouter.ai/api/v1/chat/completions", com.genesis.extensions.OpenRouterSignIn.FREE_MODEL),
+        "https://openrouter.ai/api/v1/chat/completions", com.genesis.extensions.OpenRouterSignIn.FREE_MODEL, free = true),
     GEMINI("Gemini", SecretStore.GEMINI_KEY, "https://aistudio.google.com/apikey", "من Google، وفيه استخدام مجاني محدود",
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash"),
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash", free = true),
+    // Free tiers (checked 2026-12-22). Order = backup order: free providers before the paid DeepSeek.
+    CEREBRAS("Cerebras", SecretStore.CEREBRAS_KEY, "https://cloud.cerebras.ai/", "مجاني وسريع جداً: 300 طلب في الدقيقة على Qwen، بلا بطاقة",
+        "https://api.cerebras.ai/v1/chat/completions", "qwen-3.8-27b", free = true),
+    MISTRAL("Mistral", SecretStore.MISTRAL_KEY, "https://console.mistral.ai/api-keys", "مجاني حتى مليار توكن في الشهر، طلب كل ثانية. يحتاج رقم هاتف، وقد يُستخدم كلامك في التدريب",
+        "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", free = true),
+    ZAI("Z.ai (GLM)", SecretStore.ZAI_KEY, "https://z.ai/manage-apikey/apikey-list", "نموذج GLM-4.7-Flash مجاني بالكامل، من شركة Zhipu الصينية",
+        "https://api.z.ai/api/paas/v4/chat/completions", "glm-4.7-flash", free = true),
+    NVIDIA("NVIDIA", SecretStore.NVIDIA_KEY, "https://build.nvidia.com/settings/api-keys", "رصيد تجريبي مجاني يتجدد، 40 طلباً في الدقيقة",
+        "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", free = true),
     DEEPSEEK("DeepSeek", SecretStore.DEEPSEEK_KEY, "https://platform.deepseek.com/api_keys", "قوي ورخيص جداً",
         "https://api.deepseek.com/chat/completions", "deepseek-chat"),
     /** Any OpenAI-compatible service (Runcomputer, a self-hosted server…): base URL + key + model. Never the default. */
@@ -153,6 +164,14 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             Text("الأساسي: ${chain.first().label}", color = Calm.Accent, fontSize = 13.sp)
             if (chain.size > 1) Text("احتياط تلقائي عند انتهاء الحد: ${chain.drop(1).joinToString("، ") { it.label }}", color = Calm.Muted, fontSize = 13.sp)
         }
+        val freeAll = AiProvider.entries.filter { it.free }
+        val freeMissing = freeAll.filter { it !in chain }
+        Text(
+            "المزوّدون المجانيون المفعّلون: ${freeAll.size - freeMissing.size} من ${freeAll.size}. كل مفتاح مجاني تضيفه يضيف حدّه إلى حدّك، " +
+                "وينتقل GENESIS بينها تلقائياً عند انتهاء أحدها." +
+                if (freeMissing.isNotEmpty()) " أضف: ${freeMissing.joinToString("، ") { it.label }}." else "",
+            color = Calm.Muted, fontSize = 13.sp,
+        )
         AiProvider.entries.firstOrNull { store.state(it.secret) == SecretStore.State.UNREADABLE }?.let {
             Text("مفتاح ${it.label} محفوظ لكن تعذّر فك تشفيره. احذفه وأدخله مرة أخرى.", color = Calm.Danger, fontSize = 13.sp)
         }

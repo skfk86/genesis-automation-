@@ -66,4 +66,18 @@ class FreeModelsTest {
         val e = assertFailsWith<ModelException> { runBlocking { s.finish(s.start("http://localhost:1/callback"), "x") } }
         assertEquals("403", e.code)
     }
+
+    @Test fun toolIdsAreNineLettersOrDigitsAndStable() {
+        val a = ToolIds.short("call_8f2a9c1e5b7d4e8a")
+        assertTrue(Regex("^[A-Za-z0-9]{9}$").matches(a), a)
+        assertEquals(a, ToolIds.short("call_8f2a9c1e5b7d4e8a"))
+        assertEquals("abc123XYZ", ToolIds.short("abc123XYZ"))
+        val body = OpenAiCompatChat.requestBody("m", "s", listOf(
+            Msg.User("hi"),
+            Msg.Assistant("", listOf(ToolCall("fc_long-id-1", "t", kotlinx.serialization.json.JsonObject(emptyMap())))),
+            Msg.Results(listOf(ToolCall("fc_long-id-1", "t", kotlinx.serialization.json.JsonObject(emptyMap())) to ToolResult("ok"))),
+        ), emptyList(), 100)
+        val id = ToolIds.short("fc_long-id-1")
+        assertTrue("\"id\":\"$id\"" in body && "\"tool_call_id\":\"$id\"" in body, body)
+    }
 }
