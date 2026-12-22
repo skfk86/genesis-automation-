@@ -356,7 +356,7 @@ object CommandParser {
     }
 
     private fun sendArabic(t: String): AgentCommand? {
-        val head = Regex("^$SEND_AR(?:\\s+(?:لي|رسالة|رساله))*\\s*(.*)$").find(t) ?: return null
+        val head = Regex("^$SEND_AR(?:\\s+(?:لي|رسالة|رساله)(?=\\s|$))*\\s*(.*)$").find(t) ?: return null
         var rest = head.groupValues[1].trim()
         // "رسالة" may come after the verb ("أرسل رسالة إلى ..").
         rest = rest.removePrefix("رسالة ").removePrefix("رساله ").trim()

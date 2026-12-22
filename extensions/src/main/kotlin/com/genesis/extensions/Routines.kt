@@ -78,7 +78,7 @@ class RoutinePlayer(private val tries: Int = 6) {
         "open_app" -> {
             val pkg = s.app ?: return "no app"
             if (RiskGuard.assess(ActionRisk.NONE, pkg, null, ownPackage = host.ownPackage) is RiskVerdict.Blocked) "blocked app"
-            else if (host.perform(UiOp.LaunchApp(pkg)).accepted) null else "التطبيق غير مثبت"
+            else StepCheck.open(host, pkg, s.appLabel ?: pkg).let { if (it.ok) null else "التطبيق ما فتح" }
         }
         "tap" -> {
             val (snap, e) = find(s, host) ?: return "لم أجد «${s.label ?: s.resourceId}» على الشاشة"
@@ -96,7 +96,7 @@ class RoutinePlayer(private val tries: Int = 6) {
                 e.password -> "حقل كلمة مرور"
                 v is RiskVerdict.Blocked -> v.reason
                 s.submit && v is RiskVerdict.Ok && v.risk.needsConfirm && !host.confirm(v.risk, "أكتب «$text» ثم أضغط زر الإدخال") -> STOPPED
-                !host.perform(UiOp.SetText(e, text)).accepted -> "تعذّرت الكتابة"
+                !StepCheck.type(host, e, text).ok -> "تعذّرت الكتابة"
                 else -> {
                     if (s.submit) {
                         host.sleep(250)

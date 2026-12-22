@@ -100,6 +100,9 @@ internal class PhoneDriver(private val context: Context) {
             override fun onTrace(tag: String, text: String) = events.trace(tag, text)
             override suspend fun screenshot(): ByteArray? =
                 if (com.genesis.app.ui.Prefs.screenVision(context)) service.screenshotJpeg() else null
+            private val notes by lazy { AppNoteStore.all(context).groupBy({ it.about }, { it.text }) }
+            override fun learned(pkg: String): List<String> = notes[pkg].orEmpty()
+            override fun onLearned(pkg: String, lesson: String) { AppNoteStore.add(context, lesson, pkg) }
             override suspend fun sleep(ms: Long) = delay(ms)
         }
         return try {

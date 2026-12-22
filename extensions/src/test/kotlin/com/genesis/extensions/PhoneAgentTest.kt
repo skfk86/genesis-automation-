@@ -90,7 +90,7 @@ class PhoneAgentTest {
             turn("أضيف منبهاً", "tap", "id" to JsonPrimitive(2), "risk" to JsonPrimitive("none")),
             turn("أكتب الوقت", "type_text", "id" to JsonPrimitive(1), "text" to JsonPrimitive("06:30")),
             turn("أحفظ", "tap", "id" to JsonPrimitive(2), "risk" to JsonPrimitive("change")),
-            turn("", "finish", "success" to JsonPrimitive(true), "summary" to JsonPrimitive("ضبطتُ منبه 6:30")),
+            turn("", "finish", "success" to JsonPrimitive(true), "summary" to JsonPrimitive("ضبطتُ منبه 6:30"), "evidence" to JsonPrimitive("Alarms: 06:30")),
         )
         val r = PhoneAgent(model).run("اضبط منبه 6:30", host)
         assertTrue(r.success, r.summary)
@@ -165,7 +165,7 @@ class PhoneAgentTest {
             turn("", "tap", "id" to JsonPrimitive(9), "risk" to JsonPrimitive("none")), // a miss: not recorded
             turn("", "type_text", "id" to JsonPrimitive(1), "text" to JsonPrimitive("06:30")),
             turn("", "tap", "id" to JsonPrimitive(2), "risk" to JsonPrimitive("change")),
-            turn("", "finish", "success" to JsonPrimitive(true), "summary" to JsonPrimitive("تم")),
+            turn("", "finish", "success" to JsonPrimitive(true), "summary" to JsonPrimitive("تم"), "evidence" to JsonPrimitive("06:30")),
         )
         val first = PhoneAgent(model).run("اضبط منبه 6:30", FakeClockHost())
         assertEquals(listOf("open_app", "tap", "type", "tap"), first.trace.map { it.action })
