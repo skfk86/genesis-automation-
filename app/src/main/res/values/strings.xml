@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">GENESIS</string>
     <string name="a11y_label">GENESIS</string>
-    <string name="a11y_description">GENESIS carries out the WhatsApp commands you give it in the GENESIS app: it reads the WhatsApp screen and taps and types for you, only while a command you started is running. Nothing is sent without your approval, and you can stop it at any moment with the stop button or the volume-down key. GENESIS does not collect or upload what it reads.</string>
+    <string name="a11y_description">GENESIS carries out the commands you type or speak inside the GENESIS app: it reads the requested app screen and taps and types for you, only while a command you started is running. Nothing is sent without your approval, and you can stop it at any moment with the stop button or the volume-down key. GENESIS does not collect what it reads or send it anywhere except to the AI provider you chose when needed to complete your request.</string>
 </resources>

@@ -329,3 +329,15 @@ object VisionModels {
 
     fun supports(model: String): Boolean = SEES.containsMatchIn(model) && !TEXT_ONLY.containsMatchIn(model)
 }
+
+/** Builds and validates the chat completions URL of a user-configured OpenAI-compatible provider. */
+object CustomEndpoint {
+    const val RUNCOMPUTER_URL = "https://api.runcomputer.id/v1"
+    const val RUNCOMPUTER_MODEL = "deepseek-v4.1-flash"
+
+    /** "https://api.x.com/v1" -> ".../v1/chat/completions"; only https addresses without whitespace are accepted. */
+    fun chatUrl(base: String?): String? {
+        val b = base?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") && it.length > 10 && !it.any(Char::isWhitespace) } ?: return null
+        return if (b.endsWith("/chat/completions")) b else "$b/chat/completions"
+    }
+}

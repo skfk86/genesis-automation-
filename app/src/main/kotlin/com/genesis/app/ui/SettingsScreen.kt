@@ -186,7 +186,7 @@ private fun PermissionsPage(serviceOn: Boolean, notifOn: Boolean, contactsOn: Bo
     val context = LocalContext.current
     PageHint("GENESIS يحتاج هذه الأذونات ليعمل داخل التطبيقات. كلها تبقى على هاتفك، ويمكنك إيقافها من إعدادات أندرويد في أي وقت.")
     Card {
-        PermissionRow("خدمة تسهيل الاستخدام", "لأعمل داخل واتساب وGmail تحت الستارة", serviceOn, "تفعيل") { onOpenSetup() }
+        PermissionRow("خدمة تسهيل الاستخدام", "لأعمل داخل التطبيقات (مثل واتساب وMessenger وGmail) عند الحاجة", serviceOn, "تفعيل") { onOpenSetup() }
         Divider()
         PermissionRow("الوصول إلى الإشعارات", "للإرسال من الإشعار، «ماذا فاتني؟» والرد التلقائي", notifOn, "تفعيل") {
             open(context, AutoReply.accessSettings())
@@ -415,14 +415,14 @@ private fun AgentPage() {
         )
     }
     Card {
-        Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("أثناء العمل داخل التطبيقات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         var workView by remember { mutableStateOf(Prefs.workView(context)) }
         Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
             workView = if (i == 1) "curtain" else "panel"; Prefs.setWorkView(context, workView)
         }
         Text(
             if (workView == "curtain") "يُغطّى الهاتف أثناء التنفيذ حتى لا تلمس شيئاً بالخطأ."
-            else "ترى واتساب يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
+            else "ترى التطبيق يتحرك مع بطاقة صغيرة فيها الخطوات وزر الإيقاف. لمسك للشاشة يوقف المهمة بأمان.",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
         )
     }
