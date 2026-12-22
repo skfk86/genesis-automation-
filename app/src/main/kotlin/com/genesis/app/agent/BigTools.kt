@@ -10,7 +10,7 @@ import com.genesis.app.service.WorkService
 import com.genesis.app.ui.MainActivity
 import com.genesis.app.ui.Prefs
 import com.genesis.app.web.WebSession
-import com.genesis.extensions.AgentGuard
+import com.genesis.automation.ui.AgentGuard
 import com.genesis.extensions.BoundTool
 import com.genesis.extensions.DeepResearch
 import com.genesis.extensions.MiniApps
