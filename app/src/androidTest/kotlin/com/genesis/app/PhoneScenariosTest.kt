@@ -280,7 +280,9 @@ class PhoneScenariosTest {
         private fun markNow() { mark = agent.items.toList().maxOfOrNull { it.id } ?: mark }
 
         fun shot(label: String = "") {
-            val bmp = runCatching { instr.uiAutomation.takeScreenshot() }.getOrNull() ?: return
+            // Same flags as UiDevice: asking for a UiAutomation without them would switch off GENESIS's own
+            // accessibility service (Android allows one automation connection).
+            val bmp = runCatching { instr.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).takeScreenshot() }.getOrNull() ?: return
             frameNo++
             val name = "%03d.png".format(frameNo)
             val small = Bitmap.createScaledBitmap(bmp, bmp.width / 2, bmp.height / 2, true)
@@ -325,7 +327,14 @@ class PhoneScenariosTest {
             }
             shot("كتابة الأمر: $text")
             markNow()
-            (send ?: error("GENESIS send button not found (the command could not be typed)")).click()
+            if (send == null) error("GENESIS send button not found (the command could not be typed)")
+            // Compose redraws the row as the text changes: find the button again right before tapping.
+            repeat(3) {
+                val fresh = device.wait(Until.findObject(By.pkg(APP).desc("إرسال")), 2_000) ?: return@repeat
+                if (runCatching { fresh.click() }.isSuccess) return
+                SystemClock.sleep(300)
+            }
+            error("GENESIS send button could not be tapped")
         }
 
         fun tapText(text: String) {
@@ -333,7 +342,7 @@ class PhoneScenariosTest {
             val o = device.wait(Until.findObject(By.pkg(APP).text(text)), 5_000)
             if (o == null) { fail("لم أجد زر «$text»"); return }
             markNow()
-            o.click()
+            if (runCatching { o.click() }.isFailure) device.wait(Until.findObject(By.pkg(APP).text(text)), 3_000)?.let { runCatching { it.click() } }
             shot("ضغطت «$text»")
         }
 
@@ -379,7 +388,7 @@ class PhoneScenariosTest {
             shot("بطاقة الموافقة")
             approvals++
             val target: UiObject2? = if (approve) yes else device.findObject(By.pkg(APP).text(NO))
-            if (target == null) { fail("لم أجد زر الرفض في بطاقة الموافقة"); yes.click() } else target.click()
+            if (target == null) { fail("لم أجد زر الرفض في بطاقة الموافقة"); runCatching { yes.click() } } else runCatching { target.click() }
             SystemClock.sleep(700)
             shot(if (approve) "ضغطت «نعم»" else "ضغطت «لا»")
         }
