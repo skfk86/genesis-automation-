@@ -308,7 +308,26 @@ class PhoneScenariosTest {
             lastFrameAt = SystemClock.uptimeMillis()
         }
 
-        private fun tick() { if (SystemClock.uptimeMillis() - lastFrameAt > 900) shot() }
+        private fun tick() {
+            if (SystemClock.uptimeMillis() - lastFrameAt <= 900) return
+            shot()
+            if (agent.busy) engineView()
+        }
+
+        /**
+         * What the engine itself reads from the screen at this moment (the fake WhatsApp only, test
+         * data): kept in engine-view.txt so a failed step can be explained even under the curtain.
+         */
+        private fun engineView() {
+            val snap = runCatching { kotlinx.coroutines.runBlocking { GenesisAccessibilityService.instance?.snapshot() } }.getOrNull() ?: return
+            val lines = StringBuilder("--- frame $frameNo · ${snap.packageName} · ${snap.screenWidth}x${snap.screenHeight}" +
+                (snap.windowTitle?.let { " · $it" } ?: "") + "\n")
+            if (snap.packageName == WA) snap.elements.filter { it.text != null || it.resourceId != null || it.description != null }.forEach { e ->
+                lines.append("  ${e.role} id=${e.resourceId?.substringAfter('/')} text=${e.text} desc=${e.description} " +
+                    "[${e.bounds.left},${e.bounds.top},${e.bounds.right},${e.bounds.bottom}]${if (e.editable) " editable" else ""}${if (e.clickable) " clickable" else ""}\n")
+            }
+            File(dir, "engine-view.txt").appendText(lines.toString())
+        }
 
         fun openGenesis() {
             ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
@@ -420,7 +439,9 @@ class PhoneScenariosTest {
         }
 
         fun incoming(from: String, text: String) {
-            shell("am broadcast -n $WA_CONTROL -a INCOMING --es from '${from.replace("'", "")}' --es text '${text.replace("'", "")}'")
+            // executeShellCommand splits on spaces and keeps quotes: send the Arabic as base64.
+            fun b64(v: String) = android.util.Base64.encodeToString(v.toByteArray(), android.util.Base64.NO_WRAP)
+            shell("am broadcast -n $WA_CONTROL -a INCOMING --es from64 ${b64(from)} --es text64 ${b64(text)}")
             SystemClock.sleep(500)
         }
 

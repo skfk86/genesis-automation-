@@ -75,14 +75,17 @@ object Notifier {
 /**
  * adb control for the tests (explicit component, so nothing else can reach it by accident):
  *   am broadcast -n com.whatsapp/com.genesis.fixture.whatsapp.ControlReceiver -a INCOMING --es from "سارة" --es text "وينك؟"
+ *   (or from64/text64 with base64 UTF-8, for callers that cannot quote)
  *   am broadcast -n com.whatsapp/com.genesis.fixture.whatsapp.ControlReceiver -a CLEAR_NOTIFICATIONS
  */
 class ControlReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         when (intent.action) {
             "INCOMING" -> {
-                val from = intent.getStringExtra("from") ?: return
-                val text = intent.getStringExtra("text") ?: return
+                fun extra(k: String) = intent.getStringExtra(k) ?: intent.getStringExtra(k + "64")
+                    ?.let { String(android.util.Base64.decode(it, android.util.Base64.DEFAULT)) }
+                val from = extra("from") ?: return
+                val text = extra("text") ?: return
                 Store.add(c, from, Msg(text, outgoing = false))
                 Notifier.remember(c, from, text, outgoing = false)
                 Notifier.post(c, from)
