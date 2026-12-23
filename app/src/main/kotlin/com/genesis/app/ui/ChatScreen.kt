@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -107,18 +108,16 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             Text("GENESIS", color = Calm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
             Spacer(Modifier.width(12.dp))
             // GENESIS is a general agent: the header says whether its AI is ready, not which app it serves.
-            Box(Modifier.size(8.dp).background(if (aiOn) Calm.Online else Calm.Amber, CircleShape))
-            Spacer(Modifier.width(6.dp))
-            Text(if (aiOn) "وكيل ذكي" else "بدون ذكاء اصطناعي", color = Calm.Muted, fontSize = 12.sp, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f)) // never pushes the settings button off a narrow phone
+            // Never pushes the header buttons off a narrow phone.
+            Box(Modifier.weight(1f)) {
+                GStatus(if (aiOn) "جاهز" else "بلا ذكاء اصطناعي", if (aiOn) Calm.Online else Calm.Amber,
+                    Modifier.clickable(enabled = !aiOn, onClick = onOpenSettings))
+            }
             HeaderButton(AppIcons.NEW_CHAT, "دردشة جديدة") {
                 if (!agent.newChat()) android.widget.Toast.makeText(headerCtx, "انتظر حتى تنتهي المهمة الحالية أو أوقفها", android.widget.Toast.LENGTH_SHORT).show()
             }
             HeaderButton(AppIcons.CHATS, "الدردشات") { showChats = true }
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onOpenSettings).semantics { contentDescription = "الإعدادات" },
-                contentAlignment = Alignment.Center,
-            ) { MenuGlyph() }
+            HeaderButton(AppIcons.SETTINGS, "الإعدادات", onOpenSettings)
         }
 
         UpdateBanner(onOpen = onOpenSettings)
@@ -127,7 +126,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         // needs it says so in its answer, with a «الإعداد» button (Xiaomi tips are on the setup screen).
 
         if (agent.items.isEmpty()) {
-            EmptyState(Modifier.weight(1f))
+            EmptyState(Modifier.weight(1f), aiOn, onOpenSettings) { input = it }
         } else {
             androidx.compose.runtime.key(agent.chatVersion) {
             val seen = remember { mutableSetOf<Any>() }
@@ -150,7 +149,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
         }
 
         BrowserPill(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
-        if (!agent.busy) {
+        if (!agent.busy && agent.items.isNotEmpty()) {
             val ctxChips = androidx.compose.ui.platform.LocalContext.current
             val chips = remember(agent.items.size) { suggestions(Prefs.lastContact(ctxChips)) }
             LazyRow(
@@ -158,12 +157,7 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp),
             ) {
-                items(chips) { s ->
-                    Box(
-                        Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, Calm.Border, RoundedCornerShape(20.dp))
-                            .clickable { input = s }.padding(horizontal = 14.dp, vertical = 10.dp),
-                    ) { Text(s, color = Calm.Text.copy(alpha = 0.85f), fontSize = 12.sp) }
-                }
+                items(chips) { s -> GChip(s.trim()) { input = s } }
             }
         }
 
@@ -311,59 +305,110 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
     }
 }
 
-/** The input bar while talking: one pulsing circle, what is happening, and end. */
+/** Live voice mode: a large breathing orb that follows your voice, what it heard, and one clear end button. */
 @Composable
 private fun VoicePanel(talk: VoiceChat, busy: Boolean, onStopTask: () -> Unit, onEnd: () -> Unit) {
     val ring by androidx.compose.animation.core.animateFloatAsState(
-        when (talk.phase) { VoiceChat.Phase.LISTENING -> 1f + talk.level * 0.45f; VoiceChat.Phase.SPEAKING -> 1.18f; else -> 1f }, label = "talk")
+        when (talk.phase) { VoiceChat.Phase.LISTENING -> 1f + talk.level * 0.35f; VoiceChat.Phase.SPEAKING -> 1.12f; else -> 1f }, label = "talk")
     Column(
         Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth()
-            .background(Calm.Surface2, RoundedCornerShape(26.dp)).border(1.dp, Calm.Accent.copy(alpha = 0.6f), RoundedCornerShape(26.dp))
-            .padding(16.dp),
+            .clip(Radius.xl)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Calm.Surface, Calm.OrbEdge.copy(alpha = 0.35f))))
+            .border(1.dp, Calm.Accent.copy(alpha = 0.35f), Radius.xl)
+            .padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(64.dp).scale(ring).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.2f)))
-            Box(Modifier.size(48.dp).clip(CircleShape).background(Calm.Accent), contentAlignment = Alignment.Center) {
-                Glyph(if (talk.phase == VoiceChat.Phase.LISTENING) AppIcons.MIC else AppIcons.WAVE, Calm.OnAccent, 24.dp)
-            }
+        Text(
+            when (talk.phase) { VoiceChat.Phase.LISTENING -> "أستمع"; VoiceChat.Phase.SPEAKING -> "أتكلم"; else -> if (busy) "أعمل" else "لحظة" },
+            color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp,
+        )
+        Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(150.dp).scale(ring).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.10f)))
+            Box(Modifier.size(122.dp).scale((ring + 1f) / 2f).clip(CircleShape).background(Calm.Accent.copy(alpha = 0.14f)))
+            Orb(96.dp, active = talk.phase != VoiceChat.Phase.LISTENING)
         }
         Text(
             when (talk.phase) {
-                VoiceChat.Phase.LISTENING -> talk.heard.ifBlank { "أستمع… تكلّم الآن" }
+                VoiceChat.Phase.LISTENING -> talk.heard.ifBlank { "تكلّم الآن…" }
                 VoiceChat.Phase.SPEAKING -> "أرد عليك…"
                 else -> if (busy) "أعمل على طلبك…" else "لحظة…"
             },
             color = if (talk.phase == VoiceChat.Phase.LISTENING && talk.heard.isNotBlank()) Calm.Text else Calm.Muted,
-            fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            fontSize = 17.sp, lineHeight = 26.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 3,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (busy) Box(
-                Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                    .clickable(onClick = onStopTask).padding(horizontal = 16.dp, vertical = 8.dp),
-            ) { Text("■ أوقف المهمة", color = Calm.Danger, fontSize = 13.sp) }
-            Box(
-                Modifier.clip(RoundedCornerShape(18.dp)).background(Calm.Accent.copy(alpha = 0.14f))
-                    .clickable(onClick = onEnd).padding(horizontal = 16.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "إنهاء المحادثة الصوتية" },
-            ) { Text("إنهاء المحادثة", color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (busy) GButton("أوقف المهمة", kind = GKind.DANGER, icon = AppIcons.STOP, onClick = onStopTask)
+            GButton("إنهاء المحادثة", kind = GKind.TONAL, icon = AppIcons.CLOSE, onClick = onEnd,
+                modifier = Modifier.semantics { contentDescription = "إنهاء المحادثة الصوتية" })
         }
-        Text("قل «خلاص» للإنهاء", color = Calm.Muted, fontSize = 11.sp)
+        Text("أو قل «خلاص»", color = Calm.Muted, fontSize = 12.sp)
     }
 }
 
+/** What the agent can do, as starters on the home screen. Each only fills the box; nothing runs until sent. */
+private data class Starter(val icon: String, val tint: Long, val title: String, val line: String, val text: String)
+
+private val STARTERS = listOf(
+    Starter(AppIcons.SEARCH, 0xFF7FB2F0, "بحث عميق", "تقرير بمصادره من مواقع كثيرة", "ابحث بحثاً عميقاً عن "),
+    Starter(AppIcons.APPS, 0xFFB49CFF, "اصنع تطبيقاً", "تطبيق صغير يعمل بلا إنترنت", "اعمل لي تطبيقاً لـ"),
+    Starter(AppIcons.INBOX, 0xFF5EDBA6, "ماذا فاتني؟", "ملخص رسائلك وإشعاراتك", "ماذا فاتني؟"),
+    Starter(AppIcons.WEB, 0xFFF5C26B, "أنجز في موقع", "أفتح الموقع وأكمل المهمة", "افتح موقع "),
+)
+
 @Composable
-private fun EmptyState(modifier: Modifier) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Orb(96.dp)
-        Spacer(Modifier.height(26.dp))
-        Text("ماذا تريد أن أفعل؟", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "اكتب أو قل أي طلب: أسئلة وبحث، رسائل، مواعيد ومنبهات، تطبيقات الهاتف، يوتيوب، GitHub والمزيد. وللخطة قبل التنفيذ ابدأ بـ /خطة",
-            color = Calm.Muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+private fun EmptyState(modifier: Modifier, aiOn: Boolean, onOpenSettings: () -> Unit, onPick: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val name = remember { Prefs.ownerName(context).takeIf { it != "صاحب الرقم" } }
+    val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    val greeting = if (hour in 4..11) "صباح الخير" else "مساء الخير"
+    Column(
+        modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Orb(56.dp)
+        Spacer(Modifier.height(20.dp))
+        Text(greeting + (name?.let { "، $it" } ?: ""), color = Calm.Muted, fontSize = 17.sp)
+        Text("كيف أساعدك اليوم؟", color = Calm.Text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, lineHeight = 38.sp)
+        Spacer(Modifier.height(22.dp))
+        STARTERS.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { st ->
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 124.dp).clip(Radius.l).background(Calm.Surface)
+                            .border(1.dp, Calm.Border.copy(alpha = 0.6f), Radius.l)
+                            .clickable { onPick(st.text) }.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        GIconTile(st.icon, Color(st.tint), 38.dp)
+                        Spacer(Modifier.weight(1f))
+                        Text(st.title, color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(st.line, color = Calm.Muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!aiOn) {
+            Row(
+                Modifier.fillMaxWidth().clip(Radius.l).background(Calm.Amber.copy(alpha = 0.10f))
+                    .border(1.dp, Calm.Amber.copy(alpha = 0.35f), Radius.l).clickable(onClick = onOpenSettings).padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GIconTile(AppIcons.SPARKLES, Calm.Amber, 36.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("فعّل الذكاء الاصطناعي مجاناً", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("بضغطة واحدة أفهم أي طلب بكلماتك", color = Calm.Muted, fontSize = 12.sp)
+                }
+                Glyph(AppIcons.CHEVRON, Calm.Amber, 20.dp)
+            }
+        } else {
+            Text("أو اكتب أي طلب بكلماتك. لخطة قبل التنفيذ ابدأ بـ /خطة", color = Calm.Muted, fontSize = 12.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 4.dp))
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -464,14 +509,3 @@ private fun statusColor(s: Status?) = when (s) {
     else -> Calm.Text
 }
 
-@Composable
-private fun MenuGlyph() {
-    androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
-        val w = size.width
-        listOf(0.3f, 0.5f, 0.7f).forEachIndexed { i, y ->
-            drawLine(Calm.Muted, start = androidx.compose.ui.geometry.Offset(w * 0.15f, size.height * y),
-                end = androidx.compose.ui.geometry.Offset(if (i == 2) w * 0.6f else w * 0.85f, size.height * y),
-                strokeWidth = w * 0.09f, cap = StrokeCap.Round)
-        }
-    }
-}

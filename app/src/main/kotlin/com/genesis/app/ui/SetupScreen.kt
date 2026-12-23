@@ -52,7 +52,15 @@ fun SetupScreen(onDone: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     val total = 4
     var serviceOn by remember { mutableStateOf(GenesisAccessibilityService.instance != null) }
-    LaunchedEffect(Unit) { while (true) { serviceOn = GenesisAccessibilityService.instance != null; delay(1000) } }
+    val keys = remember { SecretStore(context) }
+    var aiReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            serviceOn = GenesisAccessibilityService.instance != null
+            aiReady = AiProvider.chain(keys, context).isNotEmpty()
+            delay(1000)
+        }
+    }
 
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 24.dp, vertical = 20.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -115,7 +123,7 @@ fun SetupScreen(onDone: () -> Unit) {
                 else -> {
                     IconTile(AppIcons.SPARKLES)
                     Title("الذكاء الاصطناعي (اختياري)")
-                    Body("أفهم الأوامر الأساسية بدون إنترنت. إن أضفت مفتاحك الخاص (BYOK) من Groq أو Claude سأفهم الأوامر الحرة وألخّص المحادثات. يُحفظ المفتاح مشفّراً على هاتفك فقط، ويُرسل نص الأمر أو المحادثة إلى المزوّد الذي اخترته فقط عند الحاجة. الإرسال يبقى دائماً بموافقتك.")
+                    Body("أفهم الأوامر الأساسية بدون إنترنت. فعّل الذكاء الاصطناعي لأفهم أي طلب بكلماتك وألخّص وأبحث. المفتاح يُحفظ مشفّراً على هاتفك فقط، والإرسال يبقى بموافقتك.")
                     AiKeySection()
                 }
             }
@@ -135,7 +143,8 @@ fun SetupScreen(onDone: () -> Unit) {
                     Primary("معلومات التطبيق") { openAppInfo(context) }
                     Secondary("التالي") { step = 3 }
                 }
-                else -> Primary("انتهيت") { onDone() }
+                // The finish button is the main action only once the AI is on; before that, skipping is a quiet choice.
+                else -> if (aiReady) Primary("انتهيت") { onDone() } else Secondary("لاحقاً، أكمل بدونه") { onDone() }
             }
             if (step > 0) TextAction("رجوع") { step -= 1 }
         }

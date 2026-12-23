@@ -187,7 +187,8 @@ def main():
     shot("setup-3-battery-help")
     tap("التالي", exact=True, required=True)
     scroll_shots("setup-4-ai-key", pages=3)
-    tap("انتهيت", exact=True, required=True)
+    if not tap("انتهيت", exact=True):
+        tap("لاحقاً، أكمل بدونه", exact=True, required=True)
     ar = True
 
     # Chat.
@@ -216,11 +217,6 @@ def main():
     if tap("الدردشات", exact=True):
         shot("chats-sheet")
         back()
-    # Live voice conversation (no AI key on the emulator: shows its idle or error state).
-    if tap("محادثة صوتية مباشرة", exact=True, wait=2.5):
-        shot("voice-chat")
-        if not tap("إنهاء المحادثة", exact=True):
-            back()
 
     # Settings and the screens it opens.
     tap("الإعدادات", exact=True, required=True)
@@ -237,6 +233,9 @@ def main():
             back()
     back()
     shot("chat-after-back")
+    # Last: live voice keeps animating, which stops uiautomator from reading the screen.
+    if tap("محادثة صوتية مباشرة", exact=True, wait=3):
+        shot("voice-chat")
 
 
 if __name__ == "__main__":
