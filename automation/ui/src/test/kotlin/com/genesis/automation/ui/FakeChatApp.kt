@@ -22,6 +22,8 @@ class FakeChatApp(
     val incoming: MutableList<String> = mutableListOf("السلام عليكم", "متى نلتقي؟"),
     var rtl: Boolean = false,
     var foreground: String? = null,
+    /** The message box moves just as the engine types (keyboard closing): the first typings are refused. */
+    var refuseSetText: Int = 0,
 ) : UiBackend {
     override val id = "fake"
     val outgoing = mutableListOf<String>()
@@ -67,7 +69,10 @@ class FakeChatApp(
         performed += op
         when (op) {
             is UiOp.LaunchApp -> foreground = op.packageName
-            is UiOp.SetText -> if (op.target.editable) draft = op.text
+            is UiOp.SetText -> {
+                if (refuseSetText > 0) { refuseSetText--; return OpResult(false, "field no longer on screen") }
+                if (op.target.editable) draft = op.text
+            }
             is UiOp.Tap -> if (op.target.resourceId == id("send")) {
                 sendTaps++
                 if (sendTaps <= ignoreFirstSendTaps) return OpResult(true, "tap delivered")

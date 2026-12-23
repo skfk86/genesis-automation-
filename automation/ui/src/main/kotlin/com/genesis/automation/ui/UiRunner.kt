@@ -113,7 +113,13 @@ class UiRunner(
                     attempts++
                     val (screen, f) = locate(step.label, step.field)
                     found = f
-                    act(UiOp.SetText(f.element, step.text), screen)
+                    // The field can move between reading the screen and typing (the keyboard closing as a
+                    // chat opens): a refusal means nothing was typed, so read the screen again and retry.
+                    val refused = try { act(UiOp.SetText(f.element, step.text), screen); null } catch (e: StopTask) {
+                        if (e.outcome != StepOutcome.FAILED || attempts >= 3) throw e
+                        e
+                    }
+                    if (refused != null) { clock.sleep(pollMillis * 2); continue }
                     val typed = pollUntil(2_000) { Verification.FieldContains(step.field.relaxedTo(f.element), step.text).check(it) }
                     if (typed) break
                     if (attempts >= 2) fail("text did not appear in the field after $attempts attempts")

@@ -48,8 +48,14 @@ internal object NodeMapper {
         var sameBounds: AccessibilityNodeInfo? = null
         var atCenter: AccessibilityNodeInfo? = null
         var atCenterArea = Long.MAX_VALUE
+        // The same view (id and class) somewhere else: the layout moved since the snapshot (the keyboard
+        // closed and the message box slid down). Used only when exactly one live view has that id.
+        var byId: AccessibilityNodeInfo? = null
+        var byIdCount = 0
         walk(root, 0) { node, _ ->
             val b = boundsOf(node)
+            if (target.resourceId != null && node.viewIdResourceName == target.resourceId &&
+                node.className?.toString() == target.className && node.isEditable == target.editable) { byId = byId ?: node; byIdCount++ }
             if (b == target.bounds) {
                 if (node.viewIdResourceName == target.resourceId && node.className?.toString() == target.className) exact = exact ?: node
                 sameBounds = sameBounds ?: node
@@ -59,7 +65,7 @@ internal object NodeMapper {
                 if (area in 1 until atCenterArea && (target.editable == node.isEditable)) { atCenter = node; atCenterArea = area }
             }
         }
-        return exact ?: sameBounds ?: atCenter
+        return exact ?: byId?.takeIf { byIdCount == 1 } ?: sameBounds ?: atCenter
     }
 
     /** The largest scrollable node under [root]. */

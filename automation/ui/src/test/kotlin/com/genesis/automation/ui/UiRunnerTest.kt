@@ -33,6 +33,26 @@ class UiRunnerTest {
     }
 
     @Test
+    fun `a message box that moved while typing is found again and typed once`() = runTest {
+        // Seen on the emulator (phone scenarios): the chat opens, the keyboard closes, the box slides
+        // down between reading the screen and typing; GENESIS used to give up with "field no longer on screen".
+        val app = FakeChatApp(foreground = "com.example.chat", refuseSetText = 1)
+        val h = Harness(app)
+        val report = h.runner.run(task(app))
+        assertEquals(RunResult.SUCCESS, report.result, report.summary)
+        assertEquals(1, app.actuallySent)
+    }
+
+    @Test
+    fun `a message box that keeps refusing stops the task without sending`() = runTest {
+        val app = FakeChatApp(foreground = "com.example.chat", refuseSetText = 10)
+        val h = Harness(app)
+        val report = h.runner.run(task(app))
+        assertEquals(RunResult.FAILED, report.result, report.summary)
+        assertEquals(0, app.actuallySent)
+    }
+
+    @Test
     fun `works the same in a right-to-left layout`() = runTest {
         val h = Harness(FakeChatApp(foreground = "com.example.chat", rtl = true))
         val report = h.runner.run(task(h.app))
