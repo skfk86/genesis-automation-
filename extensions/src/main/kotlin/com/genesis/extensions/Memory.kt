@@ -34,8 +34,9 @@ object MemoryRank {
 
     private fun score(words: Set<String>, f: MemoryFact): Int {
         val fw = tokens(f.text + " " + (f.about ?: ""))
+        val stems = fw.map(ArabicStem::of).toSet()
         var s = 0
-        for (w in words) if (fw.any { it == w || (w.length >= 4 && (it.startsWith(w) || w.startsWith(it) && it.length >= 4)) }) s += 2
+        for (w in words) if (ArabicStem.of(w) in stems || fw.any { it == w || (w.length >= 4 && (it.startsWith(w) || w.startsWith(it) && it.length >= 4)) }) s += 2
         if (f.about != null && words.any { tokens(f.about).contains(it) }) s += 3
         return s
     }
@@ -70,4 +71,35 @@ object Lessons {
 
     fun fromFailure(request: String, why: String): String =
         "«${request.take(140)}» failed last time: ${why.replace('\n', ' ').take(200)}. Try a different way (an official tool first)."
+}
+
+/**
+ * New facts correct old ones instead of piling up beside them (mem0's add / update / nothing decision,
+ * github.com/mem0ai/mem0, Apache 2.0), decided on the phone: only a changed number is replaced without asking
+ * anyone; anything less clear is shown to the AI, which says what the owner's words replace.
+ */
+object MemoryUpdate {
+    private fun words(s: String) = s.normalizedForMatch().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    private fun isNumber(w: String) = w.any { it.isDigit() }
+    private fun digits(w: String) = w.map { if (it.isDigit()) Character.digit(it, 10).toString() else it.toString() }.joinToString("")
+
+    /** Already known: the same words, whatever the punctuation, spelling of alef or kind of digits. */
+    fun same(text: String, facts: List<MemoryFact>): MemoryFact? =
+        words(text).map(::digits).let { w -> if (w.isEmpty()) null else facts.firstOrNull { words(it.text).map(::digits) == w } }
+
+    /** The same sentence with another number («رقم سيارة أحمد ١٢٣٤» then «رقم سيارة أحمد ٥٦٧٨»). */
+    fun outdated(text: String, facts: List<MemoryFact>): MemoryFact? {
+        val new = words(text)
+        val frame = new.map { if (isNumber(it)) "#" else it }
+        if (frame.count { it == "#" } != 1 || frame.count { it != "#" } < 2) return null
+        return facts.filter { f -> words(f.text).map { if (isNumber(it)) "#" else it } == frame }.maxByOrNull { it.createdAt }
+    }
+
+    /** Facts about the same thing, that the new one may replace. */
+    fun similar(text: String, about: String?, facts: List<MemoryFact>, max: Int = 3): List<MemoryFact> {
+        fun stems(s: String) = MemoryRank.tokens(s).map(ArabicStem::of).toSet()
+        val mine = stems("$text ${about.orEmpty()}")
+        return facts.map { it to stems("${it.text} ${it.about.orEmpty()}").count(mine::contains) }
+            .filter { it.second >= 2 }.sortedByDescending { it.second }.take(max).map { it.first }
+    }
 }

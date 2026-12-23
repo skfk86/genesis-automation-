@@ -64,7 +64,7 @@ private enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: () -> Unit, onOpenExtensions: () -> Unit = {}, onOpenLibrary: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     var provider by remember { mutableStateOf(AiProvider.active(store)) }
@@ -111,6 +111,8 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                 NavGroup {
                     NavRow(AppIcons.HISTORY, Calm.Accent, "سجل المهام", "كل ما فعلتُه، ومتى، وهل نجح", onClick = onOpenHistory)
                     NavDivider()
+                    NavRow(AppIcons.glyphs.getValue("projects").first, 0xFF7FB2F0.toColorLong(), "مكتبتي", "تطبيقاتك المصغّرة وتقارير البحث", onClick = onOpenLibrary)
+                    NavDivider()
                     NavRow(AppIcons.PUZZLE, 0xFFB49CFF.toColorLong(), "المهارات والموصلات", "GitHub وخوادم MCP ومهارات جديدة", onClick = onOpenExtensions)
                 }
 
@@ -145,7 +147,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSetup: () -> Unit, onOpenHistory: (
                         "${com.genesis.app.agent.RoutineStore.all(context).size} روتين · ${com.genesis.app.agent.TriggerStore.all(context).size} محفّز") { page = SettingsPage.ROUTINES }
                     NavDivider()
                     NavRow(AppIcons.INFO, 0xFFB49CFF.toColorLong(), "الذاكرة",
-                        "${com.genesis.app.agent.MemoryStore.all(context).size} معلومة طلبتَ أن أتذكرها") { page = SettingsPage.MEMORY }
+                        "${com.genesis.app.agent.PeopleStore.all(context).size} من ناسك · ${com.genesis.app.agent.MemoryStore.all(context).size} معلومة") { page = SettingsPage.MEMORY }
                 }
 
                 GroupLabel("التطبيق")
@@ -241,7 +243,31 @@ private fun JobModelsCard(provider: AiProvider) {
 private fun MemoryPage() {
     val context = LocalContext.current
     var facts by remember { mutableStateOf(com.genesis.app.agent.MemoryStore.all(context)) }
+    var people by remember { mutableStateOf(com.genesis.app.agent.PeopleStore.all(context)) }
     Card {
+        Text("ناسك", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("من تتعامل معهم، حتى أفهم «لها» و«له» و«أختي». محفوظون على هاتفك فقط. لتعرّفني بشخص اكتب في المحادثة: سناء أختي",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        people.filter { it.times > 0 || it.relation != null }.sortedWith(compareByDescending<com.genesis.extensions.Person> { it.relation != null }.thenByDescending { it.lastAt }).take(40).forEach { p ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(p.name, color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val about = listOfNotNull(
+                        com.genesis.extensions.Relations.labelled(p.relation)?.arabicOwner,
+                        when (p.gender) { com.genesis.extensions.Gender.FEMALE -> "«لها»"; com.genesis.extensions.Gender.MALE -> "«له»"; null -> null },
+                        p.lastAt.takeIf { it > 0 }?.let { "آخر تعامل " + android.text.format.DateUtils.getRelativeTimeSpanString(it) },
+                    ).joinToString(" · ")
+                    if (about.isNotEmpty()) Text(about, color = Calm.Muted, fontSize = 12.sp)
+                }
+                Pill("انسَ", danger = true) { com.genesis.app.agent.PeopleStore.delete(context, p.name); people = com.genesis.app.agent.PeopleStore.all(context) }
+            }
+        }
+    }
+    Card {
+        Text("معلومات أتذكرها", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         if (facts.isEmpty()) {
             PageHint("لا شيء في ذاكرتي بعد. اكتب في المحادثة مثلاً:\nتذكّر أن أحمد هو أخي ورقمه في الواتساب باسم حمادة\nتذكّر أني أفضّل الردود القصيرة\nأستعمل هذه المعلومات متى احتجتها، ولا أرسلها لأحد، ولا تستطيع أن تأمرني بإرسال أو حذف.")
         }
@@ -270,6 +296,24 @@ private fun MemoryPage() {
             ) {
                 Text(f.text, Modifier.weight(1f), color = Calm.Text, fontSize = 13.sp, lineHeight = 19.sp)
                 Pill("احذف", danger = true) { com.genesis.app.agent.LessonStore.delete(context, f.id); lessons = com.genesis.app.agent.LessonStore.all(context) }
+            }
+        }
+    }
+    var notes by remember { mutableStateOf(com.genesis.app.agent.AppNoteStore.all(context)) }
+    if (notes.isNotEmpty()) Card {
+        Text("تعلّمتُ من التطبيقات", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("حين لا يعمل زر وينجح غيره أتذكّر ذلك، فأختار الصحيح من أول مرة.", color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        notes.sortedByDescending { it.createdAt }.take(40).forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val app = remember(f.about) { runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(f.about.orEmpty(), 0)).toString() } }.getOrDefault(f.about.orEmpty()) }
+                    Text(app, color = Calm.Accent, fontSize = 12.sp)
+                    Text(com.genesis.extensions.AppLearner.arabic(f.text), color = Calm.Text, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+                Pill("احذف", danger = true) { com.genesis.app.agent.AppNoteStore.delete(context, f.id); notes = com.genesis.app.agent.AppNoteStore.all(context) }
             }
         }
     }
@@ -405,6 +449,16 @@ private fun AgentPage() {
         )
     }
     Card {
+        Text("رؤية الشاشة بالصورة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        var vision by remember { mutableStateOf(Prefs.screenVision(context)) }
+        Segmented(listOf("نص فقط", "صورة + نص"), if (vision) 1 else 0) { i -> vision = i == 1; Prefs.setScreenVision(context, vision) }
+        Text(
+            if (vision) "مع النماذج التي ترى الصور (Gemini وClaude وبعض نماذج OpenRouter) أرسل صورة صغيرة للتطبيق الذي أشغّله مع كل خطوة، فيفهم الأزرار والأيقونات أدق. الصورة تذهب لمزوّد الذكاء الذي اخترته فقط، ولا تشمل غطاء GENESIS. تحتاج أندرويد 14 أو أحدث."
+            else "يقرأ الوكيل عناصر الشاشة كنص فقط، ولا تُرسل أي صورة.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        )
+    }
+    Card {
         Text("أثناء العمل داخل واتساب", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         var workView by remember { mutableStateOf(Prefs.workView(context)) }
         Segmented(listOf("نافذة عائمة", "غطاء كامل"), if (workView == "curtain") 1 else 0) { i ->
@@ -417,10 +471,17 @@ private fun AgentPage() {
         )
     }
     Card {
-        Text("البحث في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("البحث والتصفح في الإنترنت", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Segmented(listOf("مفعّل", "متوقف"), if (web) 0 else 1) { i -> web = i == 0; Prefs.setWebTools(context, web) }
-        Text("يبحث ويقرأ الصفحات ليجيبك بمعلومات حديثة مع الروابط. لا يرسل شيئاً ولا يسجّل الدخول في أي موقع.",
+        Text("يبحث ويقرأ الصفحات، ويكتب تقارير بمصادرها، ويستعمل المواقع في متصفحه الخاص وأنت تشاهده. يسألك قبل أي إرسال أو شراء، " +
+            "ولا يكتب كلمات مرورك: تكتبها أنت. لا يفتح مواقع البنوك والمحافظ.",
             color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Text("امسح بيانات المتصفح (تسجيل الدخول وملفات المواقع)", color = Calm.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                val busy = com.genesis.app.web.WebSession.view != null
+                if (!busy) com.genesis.app.web.WebSession.clearData(context)
+                android.widget.Toast.makeText(context, if (busy) "المتصفح يعمل الآن. أوقف المهمة أولاً." else "مسحتُ بيانات المواقع. تطبيقاتك المصغّرة كما هي.", android.widget.Toast.LENGTH_LONG).show()
+            }.padding(vertical = 10.dp))
     }
     Card {
         Text("تعليمات دائمة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -448,8 +509,14 @@ private fun VoiceCard() {
     var name by remember { mutableStateOf(Prefs.voiceName(context)) }
     var rate by remember { mutableStateOf(Prefs.voiceRate(context)) }
     var testing by remember { mutableStateOf<String?>(null) }
+    var speak by remember { mutableStateOf(Prefs.speakReplies(context)) }
     Card {
         Text("صوت المحادثة", color = Calm.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("في المحادثة الصوتية: تتكلم، وأنا أفهم وأنفّذ طوالي. الرد بالصوت اختياري.",
+            color = Calm.Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Segmented(listOf("أنفّذ وأكتب بس", "أرد بالصوت كمان"), if (speak) 1 else 0) { i ->
+            speak = i == 1; Prefs.setSpeakReplies(context, speak)
+        }
         Segmented(listOf("طبيعي (Groq)", "صوت الهاتف"), if (engine == "natural") 0 else 1) { i ->
             engine = if (i == 0) "natural" else "phone"; Prefs.setVoiceEngine(context, engine)
         }

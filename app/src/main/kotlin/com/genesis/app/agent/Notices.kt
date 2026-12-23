@@ -57,6 +57,13 @@ object Notices {
     fun needsYou(c: Context, question: String) =
         show(c, "مهمة مجدولة تنتظر موافقتك", question.take(300) + "\nافتح GENESIS خلال دقيقتين للموافقة.")
 
+    /** The web operator waits for the person while they are in another app. */
+    fun needsYou(c: Context, question: String, minutes: Int) =
+        show(c, "المتصفح يحتاجك", question.take(300) + "\nافتح GENESIS خلال ${if (minutes == 2) "دقيقتين" else "$minutes دقائق"}.")
+
+    /** A long job ended while the person was in another app. */
+    fun ready(c: Context, title: String, what: String) = show(c, title, what.take(200))
+
     fun scheduledDone(c: Context, command: String, result: String, status: Status) {
         val title = when (status) {
             Status.DONE -> "تمت المهمة المجدولة ✓"

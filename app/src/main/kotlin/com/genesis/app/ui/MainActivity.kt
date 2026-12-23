@@ -26,9 +26,20 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.genesis.app.agent.Agent
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { visible = false; super.onStop() }
+
+    companion object {
+        /** GENESIS is on screen now; when it is not, a question or a finished job also shows as a notification. */
+        @Volatile internal var visible = false
+            private set
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The app is always dark, so the clock and battery are drawn light even when the phone is in light mode.
+        val bar = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(bar, bar)
         askForNotificationsOnce()
         setContent {
             CalmTheme {
@@ -52,7 +63,7 @@ private fun ComponentActivity.askForNotificationsOnce() {
         .launch(android.Manifest.permission.POST_NOTIFICATIONS)
 }
 
-private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS }
+private enum class Screen { SETUP, CHAT, SETTINGS, HISTORY, EXTENSIONS, LIBRARY, REPORT }
 
 internal object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("genesis", Context.MODE_PRIVATE)
@@ -83,6 +94,9 @@ internal object Prefs {
     /** Adhan reminders: the city ("name|lat|lng") they are for, or null when off. */
     fun prayerAlerts(c: Context): String? = p(c).getString("prayer_alerts", null)
     fun setPrayerAlerts(c: Context, v: String?) = p(c).edit().putString("prayer_alerts", v).apply()
+    /** Base URL of the person's own OpenAI-compatible provider, e.g. https://api.runcomputer.id/v1. */
+    fun customBaseUrl(c: Context): String? = p(c).getString("custom_base_url", null)?.takeIf { it.isNotBlank() }
+    fun setCustomBaseUrl(c: Context, v: String) = p(c).edit().putString("custom_base_url", v.trim()).apply()
     fun keylessFallback(c: Context): Boolean = p(c).getBoolean("keyless_fallback", false)
     fun setKeylessFallback(c: Context, on: Boolean) = p(c).edit().putBoolean("keyless_fallback", on).apply()
     /** How fast replies are spoken in voice conversation (1.0 = normal). */
@@ -91,6 +105,9 @@ internal object Prefs {
     /** "natural" = Groq's Orpheus Arabic voice (needs the Groq key), "phone" = Android's own voice. */
     fun voiceEngine(c: Context): String = p(c).getString("voice_engine", "natural") ?: "natural"
     fun setVoiceEngine(c: Context, v: String) = p(c).edit().putString("voice_engine", v).apply()
+    /** Speak answers in the live voice chat. Off by default: the owner talks, GENESIS acts and writes. */
+    fun speakReplies(c: Context): Boolean = p(c).getBoolean("speak_replies", false)
+    fun setSpeakReplies(c: Context, on: Boolean) = p(c).edit().putBoolean("speak_replies", on).apply()
     fun voiceName(c: Context): String = p(c).getString("voice_name", "abdullah") ?: "abdullah"
     fun setVoiceName(c: Context, v: String) = p(c).edit().putString("voice_name", v).apply()
     /**
@@ -107,6 +124,9 @@ internal object Prefs {
     fun setScreenControl(c: Context, v: String) = p(c).edit().putString("screen_control", v).apply()
     fun webTools(c: Context) = p(c).getBoolean("web_tools", true)
     fun setWebTools(c: Context, on: Boolean) = p(c).edit().putBoolean("web_tools", on).apply()
+    /** Send a small picture of the screen to AI models that can see pictures (Gemini, Claude…). */
+    fun screenVision(c: Context) = p(c).getBoolean("screen_vision", true)
+    fun setScreenVision(c: Context, on: Boolean) = p(c).edit().putBoolean("screen_vision", on).apply()
     fun planMode(c: Context) = p(c).getBoolean("plan_mode", false)
     /** How a task shows while it drives another app: "curtain" (covers the screen, default: owner chose it 2026-12-18) or "panel" (floating card). */
     fun workView(c: Context) = p(c).getString("work_view", null) ?: "curtain"
@@ -174,6 +194,12 @@ private fun AppRoot() {
     val context = LocalContext.current
     val agent = remember { Agent.get(context) }
     var screen by remember { mutableStateOf(if (Prefs.setupDone(context)) Screen.CHAT else Screen.SETUP) }
+    // Where the library and a report go back to, and which report is open.
+    var libraryFrom by remember { mutableStateOf(Screen.CHAT) }
+    var reportFrom by remember { mutableStateOf(Screen.LIBRARY) }
+    var report by remember { mutableStateOf("") }
+    fun openLibrary(from: Screen) { libraryFrom = from; screen = Screen.LIBRARY }
+    fun openReport(id: String, from: Screen) { report = id; reportFrom = from; screen = Screen.REPORT }
     // Look for a new version when the app opens (at most every few hours; nothing installs without the person).
     androidx.compose.runtime.LaunchedEffect(Unit) { com.genesis.app.update.Updater.check(context.applicationContext) }
     // Screens slide in from the reading side and fade, so moving between them feels like one app.
@@ -191,11 +217,20 @@ private fun AppRoot() {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Calm.Bg)) {
     when (current) {
         Screen.SETUP -> SetupScreen(onDone = { Prefs.markSetupDone(context); screen = Screen.CHAT })
-        Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP })
+        Screen.CHAT -> ChatScreen(agent, onOpenSettings = { screen = Screen.SETTINGS }, onOpenSetup = { screen = Screen.SETUP },
+            onOpenLibrary = { openLibrary(Screen.CHAT) }, onOpenReport = { openReport(it, Screen.CHAT) })
+        Screen.LIBRARY -> {
+            BackHandler { screen = libraryFrom }
+            LibraryScreen(onBack = { screen = libraryFrom }, onOpenReport = { openReport(it, Screen.LIBRARY) }, onAsk = { agent.draft = it; screen = Screen.CHAT })
+        }
+        Screen.REPORT -> {
+            BackHandler { screen = reportFrom }
+            ReportScreen(report, onBack = { screen = reportFrom })
+        }
         Screen.SETTINGS -> {
             BackHandler { screen = Screen.CHAT }
             SettingsScreen(onBack = { screen = Screen.CHAT }, onOpenSetup = { screen = Screen.SETUP }, onOpenHistory = { screen = Screen.HISTORY },
-                onOpenExtensions = { screen = Screen.EXTENSIONS })
+                onOpenExtensions = { screen = Screen.EXTENSIONS }, onOpenLibrary = { openLibrary(Screen.SETTINGS) })
         }
         Screen.EXTENSIONS -> {
             BackHandler { screen = Screen.SETTINGS }
@@ -208,4 +243,6 @@ private fun AppRoot() {
     }
     }
     }
+    // Over every screen: the web operator, while it works.
+    BrowserPanel(agent)
 }

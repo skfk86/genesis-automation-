@@ -177,6 +177,21 @@ open class FactFile(private val name: String, private val dropOldestWhenFull: Bo
         return fact
     }
 
+    /** A saved fact and the older one it took the place of, if any. */
+    class Saved(val fact: com.genesis.extensions.MemoryFact, val old: com.genesis.extensions.MemoryFact? = null)
+
+    /** Saves [text], in place of [replaces] or of the same fact with an old number. Null when full. */
+    @Synchronized fun put(c: Context, text: String, about: String? = null, replaces: Long? = null): Saved? {
+        val list = all(c)
+        com.genesis.extensions.MemoryUpdate.same(text, list)?.let { return Saved(it) }
+        val old = replaces?.let { id -> list.firstOrNull { it.id == id } } ?: com.genesis.extensions.MemoryUpdate.outdated(text, list)
+            ?: return add(c, text, about)?.let { Saved(it) }
+        val fact = old.copy(text = text.trim().take(400), about = about?.trim()?.take(40)?.takeIf { it.isNotEmpty() } ?: old.about,
+            createdAt = System.currentTimeMillis())
+        write(c, list.map { if (it.id == old.id) fact else it })
+        return Saved(fact, old)
+    }
+
     @Synchronized fun delete(c: Context, id: Long) = write(c, all(c).filterNot { it.id == id })
 
     private fun write(c: Context, list: List<com.genesis.extensions.MemoryFact>) {
@@ -190,5 +205,56 @@ open class FactFile(private val name: String, private val dropOldestWhenFull: Bo
 /** What the owner asked GENESIS to remember (never sent to other people). */
 object MemoryStore : FactFile("memory.json")
 
+/**
+ * The people the owner deals with (who «لها» and «أختي» mean), in one private file on the phone.
+ * What the AI sees of it is chosen by [com.genesis.extensions.PeopleBook.lines].
+ */
+object PeopleStore {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val serializer = ListSerializer(com.genesis.extensions.Person.serializer())
+    /** The names of the last "which one?" with the gender the owner's «لها/له» said: the pick teaches it. */
+    @Volatile private var asked: Pair<Set<String>, com.genesis.extensions.Gender?> = emptySet<String>() to null
+
+    private fun file(c: Context) = File(c.filesDir, "people.json")
+
+    @Synchronized fun all(c: Context): List<com.genesis.extensions.Person> {
+        val f = file(c)
+        if (f.exists()) return runCatching { json.decodeFromString(serializer, f.readText()) }.getOrDefault(emptyList())
+        // First run after the update: start from the one person the older versions remembered.
+        val last = com.genesis.app.ui.Prefs.lastContact(c) ?: return emptyList()
+        return com.genesis.extensions.PeopleBook.note(emptyList(), last, System.currentTimeMillis() - 60 * 60_000L, worked = true,
+            message = com.genesis.app.ui.Prefs.lastMessage(c)).also { write(c, it) }
+    }
+
+    @Synchronized fun note(c: Context, names: List<String>, worked: Boolean, app: String? = null, message: String? = null) {
+        val now = System.currentTimeMillis()
+        val (picks, gender) = asked
+        write(c, names.fold(all(c)) { l, n ->
+            com.genesis.extensions.PeopleBook.note(l, n, now, worked, app, message, gender.takeIf { n.trim() in picks })
+        })
+        if (names.any { it.trim() in picks }) asked = emptySet<String>() to null
+    }
+
+    @Synchronized fun undo(c: Context, before: List<com.genesis.extensions.Person>, names: List<String>) =
+        write(c, com.genesis.extensions.PeopleBook.undo(all(c), before, names))
+
+    @Synchronized fun relate(c: Context, name: String, kind: com.genesis.extensions.Relations.Kind) =
+        write(c, com.genesis.extensions.PeopleBook.relate(all(c), name, kind))
+
+    @Synchronized fun delete(c: Context, name: String) = write(c, all(c).filterNot { it.name == name })
+
+    fun expect(names: List<String>, gender: com.genesis.extensions.Gender?) { asked = names.map { it.trim() }.toSet() to gender }
+
+    private fun write(c: Context, list: List<com.genesis.extensions.Person>) {
+        val f = file(c)
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(json.encodeToString(serializer, list))
+        tmp.renameTo(f)
+    }
+}
+
 /** Lessons from failed tasks and the owner's corrections; the oldest go when it is full. */
 object LessonStore : FactFile("lessons.json", dropOldestWhenFull = true)
+
+/** What the operator learned in each app ([com.genesis.extensions.MemoryFact.about] is the app's package). */
+object AppNoteStore : FactFile("app-notes.json", dropOldestWhenFull = true)

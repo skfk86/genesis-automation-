@@ -139,6 +139,7 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             e2e-logcat.txt
+            screenshots/
           if-no-files-found: ignore
 
   publish-prototype:
@@ -172,12 +173,15 @@ jobs:
           # What the in-app updater checks: newer versionCode, then the file's SHA-256 after download.
           CODE="$code" NAME="$name" SHA="$sha" SIZE="$(stat -c %s genesis.apk)" python3 -c '
           import json, os
-          notes = os.environ.get("COMMIT_MESSAGE", "").split("\n")[0][:300]
+          import re
+          lines = [l.strip() for l in os.environ.get("COMMIT_MESSAGE", "").split("\n") if l.strip()]
+          first = re.sub(r"^Merge pull request #\d+(?: from \S+)?:?\s*", "", lines[0]) if lines else ""
+          notes = (first or (lines[1] if len(lines) > 1 else ""))[:300]
           json.dump({"versionCode": int(os.environ["CODE"]), "versionName": os.environ["NAME"],
                      "sha256": os.environ["SHA"], "size": int(os.environ["SIZE"]), "notes": notes,
                      "commit": os.environ["GITHUB_SHA"]}, open("version.json", "w"), ensure_ascii=False)'
           cat version.json
           gh release delete prototype --yes --cleanup-tag || true
           gh release create prototype genesis.apk genesis-test-chat.apk version.json --prerelease --target "$GITHUB_SHA" \
-            --title "GENESIS $name (WhatsApp agent, testing)" \
-            --notes "Calm design WhatsApp agent for on-device testing. Install genesis.apk only (the test chat app is for automated tests). Commit $GITHUB_SHA. SHA-256: app $sha, test chat $sha2"
+            --title "GENESIS $name (AI agent, testing)" \
+            --notes "Calm design AI agent for on-device testing. Install genesis.apk only (the test chat app is for automated tests). Commit $GITHUB_SHA. SHA-256: app $sha, test chat $sha2"

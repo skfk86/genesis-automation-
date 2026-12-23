@@ -113,6 +113,8 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
 
     /** Waits for the reply to finish; a yes/no question on the way is asked and answered by voice. */
     private suspend fun follow(reply: ChatItem) {
+        // Without voice replies a question is answered on screen (its buttons), like a typed request.
+        if (!Prefs.speakReplies(context)) { phase = Phase.WORKING; snapshotFlow { agent.busy }.first { !it }; return }
         var handled: ((Boolean) -> Unit)? = null
         while (true) {
             val (decide, busy) = snapshotFlow { reply.approval to agent.busy }
@@ -200,9 +202,9 @@ class VoiceChat(private val context: Context, private val agent: Agent) {
         return NaturalVoice(context, key, Prefs.voiceName(context))
     }
 
-    /** Speaks and waits until done (silently skipped when there is no voice at all). */
+    /** Speaks and waits until done (silently skipped when there is no voice at all, or voice replies are off). */
     private suspend fun say(text: String) {
-        if (text.isBlank()) return
+        if (text.isBlank() || !Prefs.speakReplies(context)) return
         natural()?.let { v ->
             phase = Phase.SPEAKING
             try { v.speak(text); naturalFailedAt = 0; return } catch (e: NaturalVoice.VoiceException) {

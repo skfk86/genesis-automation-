@@ -70,6 +70,8 @@ class FailoverChat(
 
     val primary: ToolChatModel get() = chain.first()
     override val label: String get() = primary.label
+    /** Screenshots are taken for the main provider; a text-only backup simply leaves the image out. */
+    override val vision: Boolean get() = primary.vision
 
     override suspend fun turn(system: String, history: List<Msg>, tools: List<ToolSpec>, maxTokens: Int): ModelTurn {
         var first: ModelException? = null

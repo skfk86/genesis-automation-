@@ -40,7 +40,7 @@ fun UpdatePanel() {
             Updater.Phase.IDLE -> null
             Updater.Phase.CHECKING -> "أتحقق من وجود نسخة جديدة…"
             Updater.Phase.UP_TO_DATE -> "لديك أحدث نسخة ✓"
-            Updater.Phase.AVAILABLE -> "نسخة جديدة متاحة: ${info?.versionName}" + (info?.notes?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+            Updater.Phase.AVAILABLE -> "نسخة جديدة متاحة: ${info?.versionName}" + (info?.notes?.let(::cleanNotes)?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
             Updater.Phase.DOWNLOADING -> "أنزّل التحديث… ${(Updater.progress * 100).toInt()}٪"
             Updater.Phase.VERIFYING -> "أتحقق من سلامة الملف…"
             Updater.Phase.INSTALLING -> "اضغط «تثبيت» في نافذة Android لإكمال التحديث."
@@ -92,3 +92,9 @@ private fun Action(label: String, primary: Boolean = false, onClick: () -> Unit)
             .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
     ) { Text(label, color = if (primary) Calm.OnAccent else Calm.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
 }
+
+/** "Merge pull request #18: 0.32.1 + 0.33.0" is git's wording, not news for the person: keep only what changed. */
+internal fun cleanNotes(raw: String): String = raw.trim()
+    .replace(Regex("^Merge pull request #\\d+(?: from \\S+)?:?\\s*"), "")
+    .replace(Regex("^Merge branch \\S+( into \\S+)?:?\\s*"), "")
+    .trim()

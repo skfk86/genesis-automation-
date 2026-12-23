@@ -8,7 +8,18 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.CalendarContract
 import android.provider.Settings
+import android.Manifest
+import android.content.ContentUris
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
+import java.time.Instant
+import java.time.ZoneId
 import com.genesis.extensions.DeviceAction
 
 /**
@@ -18,7 +29,8 @@ import com.genesis.extensions.DeviceAction
  */
 class DeviceRunner(private val c: Context) {
 
-    data class Outcome(val ok: Boolean, val text: String)
+    /** [pkg] is the app that was asked to open, so the caller can check it really came to the front. */
+    data class Outcome(val ok: Boolean, val text: String, val pkg: String? = null, val needsCalendar: Boolean = false)
 
     fun run(action: DeviceAction): Outcome = try {
         when (action) {
@@ -26,6 +38,9 @@ class DeviceRunner(private val c: Context) {
             is DeviceAction.Torch -> torch(action.on)
             is DeviceAction.Volume -> volume(action.stream, action.percent)
             is DeviceAction.DoNotDisturb -> dnd(action.on)
+            is DeviceAction.OpenApp -> openApp(action.name)
+            DeviceAction.Status -> status()
+            is DeviceAction.ReadCalendar -> calendar(action)
         }
     } catch (e: SecurityException) {
         Outcome(false, "Android refused it (${e.message ?: "permission"}).")
@@ -55,6 +70,75 @@ class DeviceRunner(private val c: Context) {
                 Outcome(false, "No app on this phone can do this.")
             }
         }
+    }
+
+    private fun openApp(name: String): Outcome {
+        val pm = c.packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { com.genesis.automation.ui.AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.packageName }
+        val app = com.genesis.automation.ui.AppMatcher.find(name, apps).firstOrNull()
+            ?: return Outcome(false, "No app called «$name» is installed on this phone.")
+        val launch = pm.getLaunchIntentForPackage(app.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ?: return Outcome(false, "«${app.label}» cannot be opened from outside.")
+        return try {
+            c.startActivity(launch)
+            Outcome(true, "فتحتُ «${app.label}»", app.packageName)
+        } catch (_: ActivityNotFoundException) {
+            Outcome(false, "«${app.label}» did not open.")
+        }
+    }
+
+    private fun status(): Outcome {
+        val bm = c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = bm.isCharging
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val net = when {
+            caps == null -> "غير متصل بالإنترنت"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "واي فاي"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "بيانات الجوال"
+            else -> "متصل"
+        }
+        val free = runCatching { StatFs(Environment.getDataDirectory().path).availableBytes / 1_000_000_000.0 }.getOrNull()
+        return Outcome(true, buildString {
+            append(if (pct in 0..100) "البطارية $pct٪" else "لم أستطع قراءة نسبة البطارية")
+            if (charging) append(" وتشحن الآن")
+            append(" · الشبكة: $net")
+            free?.let { append(" · المساحة الفاضية: ${String.format(java.util.Locale.US, "%.1f", it)} جيجا") }
+        })
+    }
+
+    private fun calendar(a: DeviceAction.ReadCalendar): Outcome {
+        if (c.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED)
+            return Outcome(false, "NEEDS_PERMISSION: GENESIS may not read the calendar yet. A button «السماح بقراءة التقويم» is shown " +
+                "under your answer: tell the owner in one line to press it, and I will read the calendar right after.", needsCalendar = true)
+        val zone = ZoneId.systemDefault()
+        val from = a.from.atZone(zone).toInstant().toEpochMilli()
+        val to = a.to.atZone(zone).toInstant().toEpochMilli()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, from); ContentUris.appendId(it, to) }.build()
+        val cols = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION)
+        val lines = mutableListOf<String>()
+        c.contentResolver.query(uri, cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { cur ->
+            while (cur.moveToNext() && lines.size < 30) {
+                val title = cur.getString(0)?.trim().orEmpty().ifEmpty { "(بدون عنوان)" }.take(80)
+                val begin = Instant.ofEpochMilli(cur.getLong(1)).atZone(zone).toLocalDateTime()
+                val end = Instant.ofEpochMilli(cur.getLong(2)).atZone(zone).toLocalDateTime()
+                val allDay = cur.getInt(3) == 1
+                val place = cur.getString(4)?.trim().orEmpty().take(60)
+                val day = if (a.to.toLocalDate().minusDays(1) != a.from.toLocalDate()) "${begin.dayOfMonth}/${begin.monthValue} " else ""
+                val time = if (allDay) "طوال اليوم" else "${clock(begin.hour, begin.minute)} – ${clock(end.hour, end.minute)}"
+                lines += "- $day$time: $title" + (if (place.isNotEmpty()) " ($place)" else "")
+            }
+        } ?: return Outcome(false, "Android did not return the calendar.")
+        return Outcome(true, if (lines.isEmpty()) "لا توجد مواعيد في تقويمك ${a.label}." else "مواعيدك ${a.label} (${lines.size}):\n" + lines.joinToString("\n"))
+    }
+
+    private fun clock(h: Int, m: Int): String {
+        val h12 = if (h % 12 == 0) 12 else h % 12
+        return "$h12:${String.format(java.util.Locale.US, "%02d", m)} ${if (h < 12) "صباحاً" else "مساءً"}"
     }
 
     private fun torch(on: Boolean): Outcome {

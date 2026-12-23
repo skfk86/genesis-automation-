@@ -71,14 +71,15 @@ fun HistoryScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         val ok = entries.count { it.status == "DONE" }
-        ScreenHeader("سجل المهام", "${entries.size} مهمة · نجح $ok", onBack = onBack,
+        // A short title: with the two buttons beside it, «سجل المهام» was cut to «سجل الم…» on a 720-px phone.
+        ScreenHeader("السجل", "${entries.size} مهمة · نجح $ok", onBack = onBack,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             if (entries.isNotEmpty()) {
                 Text(
                     "مشاركة",
                     color = Calm.Accent, fontSize = 13.sp,
                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, Calm.Accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .clickable { shareRecent(context, shown, zone) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                        .clickable { shareRecent(context, shown, zone) }.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -87,7 +88,7 @@ fun HistoryScreen(onBack: () -> Unit) {
                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                         .clickable {
                             if (confirmClear) { ActivityLog.clear(context); loaded = emptyList(); confirmClear = false } else confirmClear = true
-                        }.padding(horizontal = 12.dp, vertical = 6.dp),
+                        }.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
         }

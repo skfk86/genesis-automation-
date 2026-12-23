@@ -68,7 +68,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     /** Volume-down is a physical stop key while a task runs. */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (taskActive && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN) {
-            stopSignal.stop("volume-down key")
+            personStopped("volume-down key")
             return true
         }
         return false
@@ -92,14 +92,23 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         taskActive = true
         watchKeys(true)
         if (com.genesis.app.ui.Prefs.workView(this@GenesisAccessibilityService) == "curtain") {
-            overlays.showCurtain(title, goal, steps) { stopSignal.stop("stop button") }
+            overlays.showCurtain(title, goal, steps) { personStopped("stop button") }
         } else {
-            overlays.showPanel(title, goal, steps, onStop = { stopSignal.stop("stop button") }, onOutsideTouch = {
+            overlays.showPanel(title, goal, steps, onStop = { personStopped("stop button") }, onOutsideTouch = {
                 // The person touched the app while we work: stop rather than fight over the screen.
                 // Our own taps also count as "outside", so ignore touches while a gesture of ours plays.
-                if (!handingOff && System.currentTimeMillis() > ownGestureUntil) stopSignal.stop("touched the screen")
+                if (!handingOff && System.currentTimeMillis() > ownGestureUntil) personStopped("touched the screen")
             })
         }
+    }
+
+    /**
+     * The person stopped the work on the screen (stop button, volume key, a touch on the app):
+     * the whole request ends, not just this screen task, so the agent does not try another way.
+     */
+    private fun personStopped(why: String) {
+        stopSignal.stop(why)
+        runCatching { onPersonStop?.invoke(why) }
     }
 
     /** Until when touches on the screen are our own gesture, not the person. */
@@ -185,7 +194,7 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
     }
 
     private suspend fun performOp(op: UiOp): OpResult = when (op) {
-        is UiOp.Tap -> tap(op.target)
+        is UiOp.Tap -> tap(op.target, op.byTouch)
         is UiOp.SetText -> setText(op.target, op.text)
         is UiOp.Scroll -> scroll(op.container, op.direction)
         UiOp.Back -> OpResult(performGlobalAction(GLOBAL_ACTION_BACK), "global back")
@@ -194,9 +203,9 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         is UiOp.LaunchApp -> op.share?.let { share(op.packageName, it) } ?: launch(op.packageName, op.fresh, op.uri)
     }
 
-    private suspend fun tap(target: UiElement): OpResult {
+    private suspend fun tap(target: UiElement, byTouch: Boolean): OpResult {
         val node = findLive(target) ?: return OpResult(false, "element no longer on screen")
-        if (NodeMapper.clickNodeOrAncestor(node)) return OpResult(true, "click action")
+        if (!byTouch && NodeMapper.clickNodeOrAncestor(node)) return OpResult(true, "click action")
         val b = target.bounds
         return OpResult(gestureTap(b.centerX.toFloat(), b.centerY.toFloat()), "gesture tap")
     }
@@ -305,6 +314,45 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
         return false
     }
 
+    /**
+     * A small JPEG of the app GENESIS is driving, for AI models that can see pictures. Only the
+     * app's own window is captured (Android 14+), so GENESIS's curtain and cards are never in it.
+     * Returns null on older Android, on a locked phone, or when the app forbids screenshots.
+     */
+    suspend fun screenshotJpeg(maxWidth: Int = 540, quality: Int = 60): ByteArray? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (km.isKeyguardLocked) return null
+        val windowId = windows.orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName?.toString() != packageName }
+            .maxByOrNull { it.layer }?.id ?: return null
+        val buffer = withTimeoutOrNull(3_000) {
+            suspendCancellableCoroutine<android.hardware.HardwareBuffer?> { cont ->
+                runCatching {
+                    takeScreenshotOfWindow(windowId, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) { if (cont.isActive) cont.resume(result.hardwareBuffer) else result.hardwareBuffer.close() }
+                        override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
+                    })
+                }.onFailure { if (cont.isActive) cont.resume(null) }
+            }
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                val wrapped = android.graphics.Bitmap.wrapHardwareBuffer(buffer, null) ?: return@runCatching null
+                val soft = wrapped.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                wrapped.recycle()
+                val scaled = if (soft.width > maxWidth)
+                    android.graphics.Bitmap.createScaledBitmap(soft, maxWidth, soft.height * maxWidth / soft.width, true).also { soft.recycle() }
+                    else soft
+                java.io.ByteArrayOutputStream().use { out ->
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+                    scaled.recycle()
+                    out.toByteArray()
+                }
+            }.getOrNull().also { buffer.close() }
+        }
+    }
+
     private fun appRoot(): AccessibilityNodeInfo? {
         val top = windows.orEmpty()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -346,5 +394,8 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
 
         @Volatile var instance: GenesisAccessibilityService? = null
             private set
+
+        /** Set by the agent while a request runs: told when the person stops work on the screen. */
+        @Volatile var onPersonStop: ((String) -> Unit)? = null
     }
 }

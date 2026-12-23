@@ -10,6 +10,8 @@ object ArabicCount {
     val STEP = Noun("خطوة واحدة", "خطوتان", "خطوات", "خطوة")
     val TIME = Noun("مرة واحدة", "مرتان", "مرات", "مرة")
     val TASK = Noun("مهمة واحدة", "مهمتان", "مهام", "مهمة")
+    val MESSAGE = Noun("رسالة واحدة", "رسالتان", "رسائل", "رسالة")
+    val CHAT = Noun("دردشة واحدة", "دردشتان", "دردشات", "دردشة")
 
     fun of(n: Long, noun: Noun): String = when {
         n == 1L -> noun.one

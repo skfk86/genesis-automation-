@@ -9,6 +9,7 @@ import com.genesis.automation.ui.OpResult
 import com.genesis.automation.ui.ScreenSnapshot
 import com.genesis.automation.ui.UiOp
 import com.genesis.extensions.PhoneAgent
+import com.genesis.extensions.PlanStep
 import com.genesis.extensions.PhoneHost
 import com.genesis.extensions.PhoneResult
 import com.genesis.extensions.Routine
@@ -32,6 +33,10 @@ internal class PhoneDriver(private val context: Context) {
         fun stepDone(ok: Boolean)
         fun thought(text: String)
         fun stopped(): Boolean
+        /** The operator wrote or updated its checklist. */
+        fun plan(steps: List<PlanStep>) {}
+        /** A line for the request's details log. */
+        fun trace(tag: String, text: String) {}
     }
 
     suspend fun run(goal: String, ai: ToolChatModel, ownerContext: String, events: Events): PhoneResult =
@@ -91,6 +96,13 @@ internal class PhoneDriver(private val context: Context) {
             }
 
             override fun onThought(text: String) = events.thought(text)
+            override fun onPlan(steps: List<PlanStep>) = events.plan(steps)
+            override fun onTrace(tag: String, text: String) = events.trace(tag, text)
+            override suspend fun screenshot(): ByteArray? =
+                if (com.genesis.app.ui.Prefs.screenVision(context)) service.screenshotJpeg() else null
+            private val notes by lazy { AppNoteStore.all(context).groupBy({ it.about }, { it.text }) }
+            override fun learned(pkg: String): List<String> = notes[pkg].orEmpty()
+            override fun onLearned(pkg: String, lesson: String) { AppNoteStore.add(context, lesson, pkg) }
             override suspend fun sleep(ms: Long) = delay(ms)
         }
         return try {

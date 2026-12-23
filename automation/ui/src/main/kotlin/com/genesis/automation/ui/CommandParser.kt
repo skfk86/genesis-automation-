@@ -81,6 +81,8 @@ object CommandParser {
     fun parse(raw: String): AgentCommand {
         val text = clean(raw)
         if (text.isEmpty()) return AgentCommand.Unknown
+        // GENESIS's own commands are for WhatsApp: a request about Messenger, Telegram… goes to the agent.
+        if (otherApp(text) != null) return AgentCommand.Unknown
         openApp(text)?.let { return it }
         missed(text)?.let { return it }
         email(text)?.let { return it }
@@ -95,6 +97,51 @@ object CommandParser {
         sendEnglish(text)?.let { return it }
         return AgentCommand.Unknown
     }
+
+    /**
+     * The chat app other than WhatsApp that [text] names ("في الماسنجر", "افتح تلغرام"), as its
+     * usual name, or null. The offline commands only drive WhatsApp, so such a request must not
+     * become a WhatsApp send or "open WhatsApp".
+     */
+    fun otherApp(text: String): String? {
+        val words = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val joined = words.joinToString(" ")
+        OTHER_APPS.forEach { (name, forms) ->
+            forms.forEach { f ->
+                if (" " in f) { if (" $joined ".contains(" $f ")) return name }
+                else if (words.any { w -> w == f || PREFIXES.any { p -> w == p + f } }) return name
+            }
+        }
+        return null
+    }
+
+    /**
+     * The app the owner means when the agent picked a WhatsApp command [command] for [request]:
+     * another chat app named in either, unless the owner asked for WhatsApp itself ("في الواتساب",
+     * but not "ليس الواتساب"). Null means WhatsApp is right.
+     */
+    fun otherAppMeant(request: String, command: String): String? {
+        val app = otherApp(command) ?: otherApp(request) ?: return null
+        val both = "$request $command"
+        val wantsWhatsApp = WHATSAPP.containsMatchIn(both) && !NOT_WHATSAPP.containsMatchIn(request)
+        return if (wantsWhatsApp) null else app
+    }
+
+    private val WHATSAPP = Regex("واتس|whats\\s?app", RegexOption.IGNORE_CASE)
+    private val NOT_WHATSAPP = Regex("(?:ليس|ليست|مش|موش|ما|ماهو|مو|not|بدل|بدون|غير)\\s+(?:في\\s+|فى\\s+|على\\s+|علي\\s+|من\\s+|the\\s+)?(?:ال)?(?:واتس|whats\\s?app)", RegexOption.IGNORE_CASE)
+
+    private val PREFIXES = listOf("ال", "بال", "فال", "وال", "لل", "و", "ب", "ف", "ل", "وب", "وفي")
+    private val OTHER_APPS: List<Pair<String, List<String>>> = listOf(
+        "Messenger" to listOf("ماسنجر", "مسنجر", "ماسينجر", "مسينجر", "messenger"),
+        "Telegram" to listOf("تلغرام", "تليجرام", "تيليجرام", "تلجرام", "telegram"),
+        "Instagram" to listOf("انستغرام", "انستقرام", "إنستغرام", "انستجرام", "انستا", "instagram"),
+        "Facebook" to listOf("فيسبوك", "فيس بوك", "facebook"),
+        "imo" to listOf("ايمو", "إيمو", "imo"),
+        "Snapchat" to listOf("سناب", "سنابشات", "سناب شات", "snapchat"),
+        "Viber" to listOf("فايبر", "viber"),
+        "Signal" to listOf("سيجنال", "سيقنال", "signal"),
+        "X" to listOf("تويتر", "twitter"),
+    )
 
     /** Only spacing is normalised: the message itself must reach WhatsApp exactly as written. */
     private fun clean(s: String): String = s.replace(Regex("\\s+"), " ").trim()
@@ -309,7 +356,7 @@ object CommandParser {
     }
 
     private fun sendArabic(t: String): AgentCommand? {
-        val head = Regex("^$SEND_AR(?:\\s+(?:لي|رسالة|رساله))*\\s*(.*)$").find(t) ?: return null
+        val head = Regex("^$SEND_AR(?:\\s+(?:لي|رسالة|رساله)(?=\\s|$))*\\s*(.*)$").find(t) ?: return null
         var rest = head.groupValues[1].trim()
         // "رسالة" may come after the verb ("أرسل رسالة إلى ..").
         rest = rest.removePrefix("رسالة ").removePrefix("رساله ").trim()
