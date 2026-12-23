@@ -77,6 +77,18 @@ object WhatsAppRecipes {
 
     private const val NAME_MAX = 60
 
+    /**
+     * The conversation with [name] is open. The search box (found by its id only) must be gone: while it
+     * is on screen, its text field could pass for the message box and a result row for the chat title,
+     * and the message would be typed into the search.
+     */
+    fun chatOpened(pkg: String, name: String): Verification = Verification.All(listOf(
+        Verification.InApp(pkg),
+        Verification.Not(Verification.ElementPresent(Selector(resourceIds = searchField(pkg).resourceIds, editable = true))),
+        Verification.ElementPresent(profile(pkg).input),
+        Verification.ElementPresent(conversationTitle(name)),
+    ))
+
     fun profile(pkg: String): ChatProfile =
         if (pkg == PACKAGE) ChatProfile.WHATSAPP
         else ChatProfile.WHATSAPP.copy(
@@ -94,15 +106,8 @@ object WhatsAppRecipes {
             Step.Launch(pkg, STEP_OPEN, fresh = true),
             Step.Tap(searchButton(pkg), STEP_SEARCH),
             Step.TypeText(searchField(pkg), contact.trim(), STEP_TYPE_NAME),
-            Step.Tap(resultFor(contact.trim()), STEP_PICK),
-            Step.WaitFor(
-                Verification.All(listOf(
-                    Verification.InApp(pkg),
-                    Verification.ElementPresent(p.input),
-                    Verification.ElementPresent(conversationTitle(contact.trim())),
-                )),
-                STEP_VERIFY,
-            ),
+            Step.Tap(resultFor(contact.trim()), STEP_PICK, expect = chatOpened(pkg, contact.trim())),
+            Step.WaitFor(chatOpened(pkg, contact.trim()), STEP_VERIFY),
         )
     }
 

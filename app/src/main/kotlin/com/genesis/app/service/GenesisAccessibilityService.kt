@@ -205,6 +205,10 @@ class GenesisAccessibilityService : AccessibilityService(), UiBackend {
 
     private suspend fun tap(target: UiElement, byTouch: Boolean): OpResult {
         val node = findLive(target) ?: return OpResult(false, "element no longer on screen")
+        // A list that was still updating (search results arriving, a recycled row) can put something else
+        // where the element was: never tap it. Nothing was tapped, so the engine reads the screen again.
+        val want = target.text?.trim()
+        if (want != null && node.text?.toString()?.trim() != want) return OpResult(false, "element moved (list still updating)")
         if (!byTouch && NodeMapper.clickNodeOrAncestor(node)) return OpResult(true, "click action")
         val b = target.bounds
         return OpResult(gestureTap(b.centerX.toFloat(), b.centerY.toFloat()), "gesture tap")

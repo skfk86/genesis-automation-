@@ -7,12 +7,16 @@ class FakeWhatsApp(
     var lastOpen: String? = null,
     /** Phone digits -> contact name, for click-to-chat links. */
     val phones: Map<String, String> = emptyMap(),
+    /** Taps on a search result that land while the list refills (accepted, but nothing opens). */
+    var lostResultTaps: Int = 0,
 ) : UiBackend {
     override val id = "fake-wa"
     private val pkg = WhatsAppRecipes.PACKAGE
     private var screen = "home"
     private var query = ""
     private var openChat: String? = null
+    /** Each lost tap refills the results (the screen visibly changes, but no chat opens). */
+    private var refills = 0
     var draft = ""
     val sent = mutableListOf<Pair<String, String>>()
     val performed = mutableListOf<UiOp>()
@@ -33,6 +37,7 @@ class FakeWhatsApp(
             }
             "search" -> {
                 els += UiElement(ref++, Role.TEXT_FIELD, text = query.ifEmpty { null }, resourceId = id("search_input"), bounds = Bounds(120, 60, 1000, 180), editable = true, clickable = true)
+                if (refills > 0) els += UiElement(ref++, Role.TEXT, text = "Chats", bounds = Bounds(40, 200, 400, 260))
                 if (query.isNotEmpty()) contacts.filter { it.contains(query) }.forEachIndexed { i, c ->
                     els += UiElement(ref++, Role.TEXT, text = c, resourceId = id("conversations_row_contact_name"), bounds = Bounds(200, 300 + i * 160, 900, 380 + i * 160), clickable = true)
                 }
@@ -66,6 +71,7 @@ class FakeWhatsApp(
             is UiOp.SetText -> if (screen == "search") query = op.text else if (screen == "chat") draft = op.text
             is UiOp.Tap -> when {
                 op.target.resourceId == id("menuitem_search") -> screen = "search"
+                op.target.resourceId == id("conversations_row_contact_name") && lostResultTaps > 0 -> { lostResultTaps--; refills++ }
                 op.target.resourceId == id("conversations_row_contact_name") -> { screen = "chat"; openChat = op.target.text; draft = "" }
                 op.target.resourceId == id("send") && draft.isNotEmpty() -> { sent += openChat!! to draft; draft = "" }
             }
