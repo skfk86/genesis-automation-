@@ -37,7 +37,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The app is always dark, so the clock and battery are drawn light even when the phone is in light mode.
+        val bar = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(bar, bar)
         askForNotificationsOnce()
         setContent {
             CalmTheme {

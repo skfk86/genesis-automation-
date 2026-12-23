@@ -80,7 +80,9 @@ class MiniAppActivity : ComponentActivity() {
         web = view
         view.webChromeClient = Dialogs(this, app.name)
         MiniAppBox.load(view, app.html, app.origin)
-        enableEdgeToEdge()
+        // The app is always dark, so the clock and battery are drawn light even when the phone is in light mode.
+        val bar = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(bar, bar)
         setContent {
             CalmTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

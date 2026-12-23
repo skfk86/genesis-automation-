@@ -227,6 +227,7 @@ class WebAndAppsOnDeviceTest {
                 made += MadeItem(MadeItem.REPORT, report.id, report.title); made += MadeItem(MadeItem.APP, app.id, app.name, app.icon)
             }
         }
+        com.genesis.app.ui.Prefs.markSetupDone(context) // a new phone opens on the setup steps, not the chat
         openChat()
         shot("cards")
         fun tap(text: String) {
