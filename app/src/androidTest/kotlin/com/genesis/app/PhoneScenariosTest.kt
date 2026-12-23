@@ -191,7 +191,10 @@ class PhoneScenariosTest {
     fun s06_replyFromNotification() = scenario("s06", "رد سريع من الإشعار بدون فتح واتساب", "رد على أحمد سعيد: جاي في السكة") {
         incoming("أحمد سعيد", "وينك يا زول؟")
         val seen = waitFor(15_000) { com.genesis.app.autoreply.NotificationChats.find("أحمد سعيد") != null }
-        check("GENESIS يرى إشعار أحمد سعيد وفيه خانة رد", seen)
+        val visible = com.genesis.app.autoreply.NotificationChats.list()
+        check("GENESIS يرى إشعار أحمد سعيد وفيه خانة رد", seen,
+            "الإشعارات التي يراها: " + visible.joinToString { "${it.title} (رد=${it.reply != null})" }.ifEmpty { "لا شيء" } +
+                "؛ المستمع متصل=${com.genesis.app.autoreply.GenesisNotificationListener.instance != null}")
         type(command)
         val r = await()
         expectSent("أحمد سعيد", "جاي في السكة", how = "notification")

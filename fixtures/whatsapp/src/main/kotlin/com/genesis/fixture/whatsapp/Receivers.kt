@@ -57,6 +57,7 @@ object Notifier {
             .addAction(action)
             .build()
         nm.notify(id(name), n)
+        android.util.Log.i("FakeWA", "notification posted for $name (${pending.size} lines), enabled=${nm.areNotificationsEnabled()}")
     }
 
     fun remember(c: Context, name: String, text: String, outgoing: Boolean) {
@@ -95,6 +96,7 @@ class ControlReceiver : BroadcastReceiver() {
 class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val name = intent.getStringExtra(Notifier.EXTRA_NAME) ?: return
+        android.util.Log.i("FakeWA", "reply from notification for $name")
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
         if (text.isNullOrEmpty()) return
         Store.add(c, name, Msg(text, outgoing = true), how = "notification")

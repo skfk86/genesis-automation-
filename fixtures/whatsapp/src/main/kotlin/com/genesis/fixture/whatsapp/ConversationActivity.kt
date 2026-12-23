@@ -42,6 +42,7 @@ class ConversationActivity : Activity() {
             val phone = u.getQueryParameter("phone") ?: u.lastPathSegment.orEmpty()
             Store.byPhone(phone)
         }
+        android.util.Log.i("FakeWA", "conversation opening: ${intent.getStringExtra(NAME)} link=$link")
         name = intent.getStringExtra(NAME) ?: fromLink?.name ?: run {
             // Unknown number: WhatsApp shows the number itself as the title.
             link?.getQueryParameter("phone") ?: "?"

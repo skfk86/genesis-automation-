@@ -113,6 +113,7 @@ class HomeActivity : Activity() {
     }
 
     private fun openSearch() {
+        android.util.Log.i("FakeWA", "search opened")
         title.visibility = View.GONE
         search.visibility = View.VISIBLE
         search.requestFocus()
@@ -127,6 +128,7 @@ class HomeActivity : Activity() {
     }
 
     private fun fill(query: String) {
+        android.util.Log.i("FakeWA", "list filled for «$query»")
         rows.removeAllViews()
         val q = query.trim()
         Store.contacts.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }.forEach { contact ->
@@ -138,6 +140,7 @@ class HomeActivity : Activity() {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
+                    android.util.Log.i("FakeWA", "row clicked: ${contact.name}")
                     startActivity(Intent(this@HomeActivity, ConversationActivity::class.java).putExtra(ConversationActivity.NAME, contact.name))
                 }
             }
