@@ -49,22 +49,48 @@ import kotlinx.coroutines.launch
 internal enum class AiProvider(
     val label: String, val secret: String, val keyUrl: String, val note: String,
     val endpoint: String?, val defaultModel: String,
+    /** Has a free tier with the person's own account (shown in the free list). */
+    val free: Boolean = false,
 ) {
     GROQ("Groq", SecretStore.GROQ_KEY, "https://console.groq.com/keys", "سريع جداً، ويمكن البدء مجاناً",
-        GroqModel.ENDPOINT, GroqModel.DEFAULT_MODEL),
+        GroqModel.ENDPOINT, GroqModel.DEFAULT_MODEL, free = true),
     CLAUDE("Claude", SecretStore.CLAUDE_KEY, "https://console.anthropic.com/settings/keys", "أدق في الفهم، مدفوع",
         null, "claude-opus-5-5"),
     OPENROUTER("OpenRouter", SecretStore.OPENROUTER_KEY, "https://openrouter.ai/settings/keys", "مئات النماذج بمفتاح واحد، منها نماذج مجانية",
-        "https://openrouter.ai/api/v1/chat/completions", com.genesis.extensions.OpenRouterSignIn.FREE_MODEL),
+        "https://openrouter.ai/api/v1/chat/completions", com.genesis.extensions.OpenRouterSignIn.FREE_MODEL, free = true),
     GEMINI("Gemini", SecretStore.GEMINI_KEY, "https://aistudio.google.com/apikey", "من Google، وفيه استخدام مجاني محدود",
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash"),
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash", free = true),
+    // Free tiers (checked 2026-12-22). Order = backup order: free providers before the paid DeepSeek.
+    CEREBRAS("Cerebras", SecretStore.CEREBRAS_KEY, "https://cloud.cerebras.ai/", "مجاني وسريع جداً: 300 طلب في الدقيقة على Qwen، بلا بطاقة",
+        "https://api.cerebras.ai/v1/chat/completions", "qwen-3.8-27b", free = true),
+    MISTRAL("Mistral", SecretStore.MISTRAL_KEY, "https://console.mistral.ai/api-keys", "مجاني حتى مليار توكن في الشهر، طلب كل ثانية. يحتاج رقم هاتف، وقد يُستخدم كلامك في التدريب",
+        "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", free = true),
+    ZAI("Z.ai (GLM)", SecretStore.ZAI_KEY, "https://z.ai/manage-apikey/apikey-list", "نموذج GLM-4.7-Flash مجاني بالكامل، من شركة Zhipu الصينية",
+        "https://api.z.ai/api/paas/v4/chat/completions", "glm-4.7-flash", free = true),
+    NVIDIA("NVIDIA", SecretStore.NVIDIA_KEY, "https://build.nvidia.com/settings/api-keys", "رصيد تجريبي مجاني يتجدد، 40 طلباً في الدقيقة",
+        "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", free = true),
     DEEPSEEK("DeepSeek", SecretStore.DEEPSEEK_KEY, "https://platform.deepseek.com/api_keys", "قوي ورخيص جداً",
-        "https://api.deepseek.com/chat/completions", "deepseek-chat");
+        "https://api.deepseek.com/chat/completions", "deepseek-chat"),
+    /** Any OpenAI-compatible service (Runcomputer, a self-hosted server…): base URL + key + model. Never the default. */
+    CUSTOM("مخصص", SecretStore.CUSTOM_KEY, "", "أي مزوّد متوافق مع OpenAI: اكتب عنوانه ومفتاحه واسم النموذج",
+        null, "");
+
+    /** The chat completions address: fixed for known providers, built from the saved base URL for [CUSTOM]. */
+    fun url(c: Context): String? = endpoint ?: if (this == CUSTOM) customUrl(Prefs.customBaseUrl(c)) else null
 
     /** The model the person chose for this provider, or its default. */
     fun model(c: Context): String = Prefs.aiModel(c, name) ?: defaultModel
 
     companion object {
+        /** "https://api.x.com/v1" -> ".../v1/chat/completions"; only https addresses are accepted. */
+        fun customUrl(base: String?): String? {
+            val b = base?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") && it.length > 10 } ?: return null
+            return if (b.endsWith("/chat/completions")) b else "$b/chat/completions"
+        }
+
+        const val RUNCOMPUTER_URL = "https://api.runcomputer.id/v1"
+        const val RUNCOMPUTER_MODEL = "deepseek-v4.1-flash"
+
         /** Some provider's key is saved (the agent can think). */
         fun active(store: SecretStore): AiProvider? = entries.firstOrNull { store.has(it.secret) }
 
@@ -73,7 +99,7 @@ internal enum class AiProvider(
          * others as backups in this order. The agent moves down the list when one is over its limit.
          */
         fun chain(store: SecretStore, c: Context): List<AiProvider> {
-            val saved = entries.filter { store.state(it.secret) == SecretStore.State.OK }
+            val saved = entries.filter { store.state(it.secret) == SecretStore.State.OK && (it != CUSTOM || (it.url(c) != null && it.model(c).isNotBlank())) }
             val main = Prefs.primaryProvider(c)?.let { n -> saved.firstOrNull { it.name == n } }
             return listOfNotNull(main) + saved.filter { it != main }
         }
@@ -138,6 +164,14 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             Text("الأساسي: ${chain.first().label}", color = Calm.Accent, fontSize = 13.sp)
             if (chain.size > 1) Text("احتياط تلقائي عند انتهاء الحد: ${chain.drop(1).joinToString("، ") { it.label }}", color = Calm.Muted, fontSize = 13.sp)
         }
+        val freeAll = AiProvider.entries.filter { it.free }
+        val freeMissing = freeAll.filter { it !in chain }
+        Text(
+            "المزوّدون المجانيون المفعّلون: ${freeAll.size - freeMissing.size} من ${freeAll.size}. كل مفتاح مجاني تضيفه يضيف حدّه إلى حدّك، " +
+                "وينتقل GENESIS بينها تلقائياً عند انتهاء أحدها." +
+                if (freeMissing.isNotEmpty()) " أضف: ${freeMissing.joinToString("، ") { it.label }}." else "",
+            color = Calm.Muted, fontSize = 13.sp,
+        )
         AiProvider.entries.firstOrNull { store.state(it.secret) == SecretStore.State.UNREADABLE }?.let {
             Text("مفتاح ${it.label} محفوظ لكن تعذّر فك تشفيره. احذفه وأدخله مرة أخرى.", color = Calm.Danger, fontSize = 13.sp)
         }
@@ -169,17 +203,40 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "مفتاح ${chosen.label}" },
             )
         }
-        Text(
-            "احصل على مفتاح ${chosen.label}",
+        if (chosen == AiProvider.CUSTOM) {
+            var base by remember { mutableStateOf(Prefs.customBaseUrl(context).orEmpty()) }
+            Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (base.isEmpty()) Text("عنوان المزوّد، مثل https://api.example.com/v1", color = Calm.Muted, fontSize = 12.sp)
+                BasicTextField(
+                    value = base, onValueChange = { base = it.trim().take(200); Prefs.setCustomBaseUrl(context, base); version++ }, singleLine = true,
+                    textStyle = TextStyle(color = Calm.Text, fontSize = 13.sp), cursorBrush = SolidColor(Calm.Accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "عنوان المزوّد" },
+                )
+            }
+            if (base.isNotEmpty() && AiProvider.customUrl(base) == null)
+                Text("العنوان يجب أن يبدأ بـ https://", color = Calm.Danger, fontSize = 12.sp)
+            Text(
+                "تعبئة Runcomputer تلقائياً",
+                color = Calm.Accent, fontSize = 14.sp,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                    base = AiProvider.RUNCOMPUTER_URL; Prefs.setCustomBaseUrl(context, base)
+                    if (Prefs.aiModel(context, AiProvider.CUSTOM.name) == null) Prefs.setAiModel(context, AiProvider.CUSTOM.name, AiProvider.RUNCOMPUTER_MODEL)
+                    version++
+                }.padding(vertical = 6.dp),
+            )
+            Text("تنبيه: هذا مزوّد خارجي غير معروف السياسة. رسائلك وأوامرك تمر عبر خادمه، فلا تجعله الأساسي إن كان الأمر يهمّك.", color = Calm.Muted, fontSize = 12.sp)
+        }
+        if (chosen.keyUrl.isNotEmpty() || Prefs.customBaseUrl(context)?.contains("runcomputer") == true) Text(
+            "احصل على مفتاح ${if (chosen == AiProvider.CUSTOM) "Runcomputer" else chosen.label}",
             color = Calm.Accent, fontSize = 14.sp,
             modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse(chosen.keyUrl))) }
+                .clickable { open(context, Intent(Intent.ACTION_VIEW, Uri.parse(chosen.keyUrl.ifEmpty { "https://runcomputer.id/" }))) }
                 .padding(vertical = 6.dp),
         )
         if (chosen != AiProvider.CLAUDE) {
-            var model by remember(chosen) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
+            var model by remember(chosen, version) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
             Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (model.isEmpty()) Text("النموذج: ${chosen.defaultModel} (اتركه كما هو أو اكتب غيره)", color = Calm.Muted, fontSize = 12.sp)
+                if (model.isEmpty()) Text(if (chosen == AiProvider.CUSTOM) "اسم النموذج (مطلوب)" else "النموذج: ${chosen.defaultModel} (اتركه كما هو أو اكتب غيره)", color = Calm.Muted, fontSize = 12.sp)
                 BasicTextField(
                     value = model, onValueChange = { model = it.trim().take(80); Prefs.setAiModel(context, chosen.name, model) }, singleLine = true,
                     textStyle = TextStyle(color = Calm.Text, fontSize = 13.sp), cursorBrush = SolidColor(Calm.Accent),

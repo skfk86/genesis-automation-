@@ -182,14 +182,14 @@ class OpenAiCompatChat(
                         if (m.calls.isNotEmpty()) putJsonArray("tool_calls") {
                             m.calls.forEach { c ->
                                 addJsonObject {
-                                    put("id", c.id); put("type", "function")
+                                    put("id", ToolIds.short(c.id)); put("type", "function")
                                     putJsonObject("function") { put("name", c.name); put("arguments", c.args.toString()) }
                                 }
                             }
                         }
                     }
                     is Msg.Results -> m.results.forEach { (c, r) ->
-                        addJsonObject { put("role", "tool"); put("tool_call_id", c.id); put("content", r.text) }
+                        addJsonObject { put("role", "tool"); put("tool_call_id", ToolIds.short(c.id)); put("content", r.text) }
                     }
                 }
             }
@@ -328,4 +328,18 @@ object VisionModels {
     private val TEXT_ONLY = Regex("gpt-oss|deepseek|-coder|embed|whisper|tts", RegexOption.IGNORE_CASE)
 
     fun supports(model: String): Boolean = SEES.containsMatchIn(model) && !TEXT_ONLY.containsMatchIn(model)
+}
+
+/**
+ * Tool-call ids as every OpenAI-style provider accepts them. Mistral demands exactly 9 letters or
+ * digits, and after an automatic switch the history holds ids another provider made ("call_abc…",
+ * "fc_…"). The same id always maps to the same short id, so calls and their results still match.
+ */
+object ToolIds {
+    private val OK = Regex("^[A-Za-z0-9]{9}$")
+    fun short(id: String): String {
+        if (OK.matches(id)) return id
+        val h = id.hashCode().toLong() and 0xffffffffL
+        return "t" + h.toString(36).padStart(8, '0')
+    }
 }
