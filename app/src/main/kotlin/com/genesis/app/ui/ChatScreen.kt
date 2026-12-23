@@ -435,37 +435,21 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
             if (!working) com.genesis.extensions.YouTube.ids(item.text).forEach { id -> VideoCard(id) }
             if (!working) item.made.forEach { MadeCard(it, onOpenReport) }
             if (working && item.approval == null) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Calm.Danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                        .clickable(onClick = onStop).padding(horizontal = 16.dp, vertical = 8.dp)
-                        .semantics { contentDescription = "إيقاف المهمة" },
-                ) { Text("■ إيقاف", color = Calm.Danger, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                GButton("إيقاف", kind = GKind.DANGER, icon = AppIcons.STOP, modifier = Modifier.semantics { contentDescription = "إيقاف المهمة" }, onClick = onStop)
             }
             item.approval?.let { decide ->
+                // A clear decision: the agent waits here, so the two answers are big and side by side.
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent).clickable { decide(true) }
-                            .padding(horizontal = 20.dp, vertical = 11.dp),
-                    ) { Text(item.approveLabel, color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                    Box(
-                        Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Surface2).clickable { decide(false) }
-                            .padding(horizontal = 20.dp, vertical = 11.dp),
-                    ) { Text("لا", color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                    GButton(item.approveLabel, kind = GKind.PRIMARY, icon = AppIcons.CHECK, onClick = { decide(true) })
+                    GButton("لا", kind = GKind.OUTLINE, onClick = { decide(false) })
                 }
             }
             item.choices.forEach { (label, command) ->
-                Box(
-                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Surface2).clickable { onChoice(command) }
-                        .padding(horizontal = 18.dp, vertical = 11.dp),
-                ) { Text(label, color = Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                GButton(label, kind = GKind.OUTLINE, onClick = { onChoice(command) })
             }
             if (item.offerNotificationAccess) {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                Box(
-                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent)
-                        .clickable { open(ctx, com.genesis.app.autoreply.AutoReply.accessSettings()) }
-                        .padding(horizontal = 18.dp, vertical = 11.dp),
-                ) { Text("تفعيل الوصول إلى الإشعارات", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                GButton("تفعيل الوصول إلى الإشعارات", onClick = { open(ctx, com.genesis.app.autoreply.AutoReply.accessSettings()) })
             }
             if (item.offerMediaAccess) {
                 val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -474,11 +458,7 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
                         item.retry?.let(onChoice)
                     }
                 }
-                Box(
-                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent)
-                        .clickable { askMedia.launch(com.genesis.app.agent.MediaFiles.permissions()) }
-                        .padding(horizontal = 18.dp, vertical = 11.dp),
-                ) { Text("السماح بالوصول إلى الصور والفيديو", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                GButton("السماح بالوصول إلى الصور والفيديو", onClick = { askMedia.launch(com.genesis.app.agent.MediaFiles.permissions()) })
             }
             if (item.offerCalendarAccess) {
                 val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -487,17 +467,10 @@ private fun AgentReply(item: ChatItem, onOpenSetup: () -> Unit, onChoice: (Strin
                         item.retry?.let(onChoice)
                     }
                 }
-                Box(
-                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent)
-                        .clickable { askCalendar.launch(android.Manifest.permission.READ_CALENDAR) }
-                        .padding(horizontal = 18.dp, vertical = 11.dp),
-                ) { Text("السماح بقراءة التقويم", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                GButton("السماح بقراءة التقويم", onClick = { askCalendar.launch(android.Manifest.permission.READ_CALENDAR) })
             }
             if (item.offerSetup) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(22.dp)).background(Calm.Accent).clickable(onClick = onOpenSetup)
-                        .padding(horizontal = 18.dp, vertical = 11.dp),
-                ) { Text("الإعداد", color = Calm.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                GButton("الإعداد", onClick = onOpenSetup)
             }
         }
     }
