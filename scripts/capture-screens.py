@@ -74,6 +74,23 @@ def tap(label, exact=False, wait=1.2, required=False):
     return False
 
 
+def tap_scroll(label, exact=True, wait=1.2):
+    """Tap a row that may sit below the fold: scroll down a little at a time until it shows."""
+    size = sh("wm size").split()[-1]
+    w, h = map(int, size.split("x"))
+    for _ in range(5):
+        node = find(label, exact)
+        if node is not None:
+            x, y = bounds(node)
+            sh(f"input tap {x} {y}")
+            time.sleep(wait)
+            return True
+        sh(f"input swipe {w // 2} {int(h * 0.70)} {w // 2} {int(h * 0.40)} 400")
+        time.sleep(0.8)
+    print(f"[screens] not found after scrolling: {label}")
+    return False
+
+
 def shot(name):
     counter[0] += 1
     path = os.path.join(OUT, f"{counter[0]:02d}-{LOCALE}-{name}.png")
@@ -121,6 +138,7 @@ def main():
     sh("settings put global transition_animation_scale 0")
     sh(f"pm clear {PKG}")
     sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+    sh(f"pm grant {PKG} android.permission.RECORD_AUDIO")
     sh(f"cmd locale set-app-locales {PKG} --locales {LOCALE}")
     sh(f"settings put secure enabled_accessibility_services ''")
     launch()
@@ -194,19 +212,29 @@ def main():
         if tap("لا", exact=True):
             time.sleep(2)
 
+    # Chats list, then a new empty chat.
+    if tap("الدردشات", exact=True):
+        shot("chats-sheet")
+        back()
+    # Live voice conversation (no AI key on the emulator: shows its idle or error state).
+    if tap("محادثة صوتية مباشرة", exact=True, wait=2.5):
+        shot("voice-chat")
+        if not tap("إنهاء المحادثة", exact=True):
+            back()
+
     # Settings and the screens it opens.
     tap("الإعدادات", exact=True, required=True)
     scroll_shots("settings", pages=3)
-    for k, part in enumerate(["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "وكلاء الرد", "طريقة عمل الوكيل", "الاختصارات والمهام", "حول والتحديثات"], 1):
-        if tap(part, exact=True):
+    parts = ["الأذونات", "الذكاء الاصطناعي", "الإرسال والموافقة", "وكلاء الرد", "طريقة عمل الوكيل",
+             "الاختصارات والمهام", "الروتينات والمحفّزات", "الذاكرة", "حول والتحديثات"]
+    for k, part in enumerate(parts, 1):
+        if tap_scroll(part):
             scroll_shots(f"settings-page{k}", pages=3)
             back()
-    if tap("سجل المهام") or tap("History"):
-        scroll_shots("history", pages=3)
-        back()
-    if tap("المهارات والموصلات") or tap("Skills"):
-        scroll_shots("extensions", pages=8)
-        back()
+    for k, (label, name) in enumerate([("سجل المهام", "history"), ("مكتبتي", "library"), ("المهارات والموصلات", "extensions")]):
+        if tap_scroll(label):
+            scroll_shots(name, pages=4 if name == "extensions" else 2)
+            back()
     back()
     shot("chat-after-back")
 
