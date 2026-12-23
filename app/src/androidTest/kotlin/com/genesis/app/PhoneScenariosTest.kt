@@ -121,7 +121,7 @@ class PhoneScenariosTest {
     // ---------------------------------------------------------------- offline (no AI key needed)
 
     @Test
-    fun s01_sendWithColon() = scenario("s01", "إرسال عادي بالسوداني", "رسل لعثمان: أنا في الطريق") {
+    fun s01_sendWithColon() = scenario("s01", "إرسال عادي بالسوداني (مع الغطاء الكامل كما في هاتفك)", "رسل لعثمان: أنا في الطريق", curtain = true) {
         type(command)
         val r = await()
         expectSent("عثمان محمد", "أنا في الطريق")
@@ -177,9 +177,21 @@ class PhoneScenariosTest {
     }
 
     @Test
+    fun s05b_sendToThreeUnderCurtain() = scenario("s05b", "رسالة لثلاثة أشخاص مع الغطاء الكامل", "أرسل لأحمد، سارة و عثمان: الاجتماع اتأجل", curtain = true) {
+        type(command)
+        val r = await(timeoutMs = 240_000)
+        expectSent("أحمد سعيد", "الاجتماع اتأجل")
+        expectSent("سارة", "الاجتماع اتأجل")
+        expectSent("عثمان محمد", "الاجتماع اتأجل")
+        expectSentCount(3)
+        expectStatus(r, Status.DONE)
+    }
+
+    @Test
     fun s06_replyFromNotification() = scenario("s06", "رد سريع من الإشعار بدون فتح واتساب", "رد على أحمد سعيد: جاي في السكة") {
         incoming("أحمد سعيد", "وينك يا زول؟")
-        SystemClock.sleep(1500)
+        val seen = waitFor(15_000) { com.genesis.app.autoreply.NotificationChats.find("أحمد سعيد") != null }
+        check("GENESIS يرى إشعار أحمد سعيد وفيه خانة رد", seen)
         type(command)
         val r = await()
         expectSent("أحمد سعيد", "جاي في السكة", how = "notification")
@@ -499,7 +511,10 @@ class PhoneScenariosTest {
         }
     }
 
-    private fun scenario(id: String, title: String, command: String, ai: Boolean = false, body: Scenario.() -> Unit) {
+    private fun scenario(id: String, title: String, command: String, ai: Boolean = false, curtain: Boolean = false, body: Scenario.() -> Unit) {
+        // The floating panel keeps WhatsApp visible in the screenshots; the curtain (the phone's default)
+        // hides it, so only the scenarios that test the curtain use it.
+        Prefs.setWorkView(ctx, if (curtain) "curtain" else "panel")
         val s = Scenario(id, title, command)
         if (ai && aiKey == null) {
             s.save(skipped = "يحتاج مفتاح ذكاء اصطناعي (GENESIS_TEST_AI_KEY)")
