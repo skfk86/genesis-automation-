@@ -68,7 +68,7 @@ internal fun LibraryScreen(onBack: () -> Unit, onOpenReport: (String) -> Unit, o
     var delete by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     LazyColumn(Modifier.fillMaxSize().background(Calm.Bg), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { ScreenHeader("مكتبتي", "تطبيقاتك وتقاريرك، محفوظة على هاتفك", onBack = onBack) }
+        item { ScreenHeader("مكتبتي", "محفوظة على هاتفك فقط", onBack = onBack) }
         item { SectionTitle("تطبيقاتي المصغّرة", if (apps.isEmpty()) null else "تعمل بلا إنترنت. للتعديل اضغط «عدّل» واكتب ما تريد") }
         if (apps.isEmpty()) item {
             EmptyCard("اطلب أي تطبيق صغير بكلماتك وأكتبه لك في دقيقة أو اثنتين: سجل ديون، مصاريف، قائمة مشتريات، اختبار لأولادك…", "اعمل لي تطبيقاً") { onAsk("اعمل لي تطبيقاً ") }
@@ -113,7 +113,10 @@ private fun AppRow(app: MiniApp, onAsk: (String) -> Unit, onDelete: () -> Unit) 
                 if (!MiniAppShortcut.add(context, app)) toast(context, "شاشة هاتفك الرئيسية لا تقبل إضافة أزرار")
                 else if (android.os.Build.MANUFACTURER.equals("xiaomi", true)) toast(context, "إن لم يظهر الزر: معلومات التطبيق ← أذونات أخرى ← اسمح باختصارات الشاشة الرئيسية")
             }
-            if (app.previous != null) TextAction("تراجع", Calm.Amber) {
+        }
+        // On its own line: four actions do not fit side by side on a small phone.
+        if (app.previous != null) Box(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
+            TextAction("تراجع عن آخر تعديل", Calm.Amber) {
                 if (Library.save(context, app.copy(html = app.previous, previous = null))) toast(context, "رجع «${app.name}» إلى ما قبل آخر تعديل")
             }
         }

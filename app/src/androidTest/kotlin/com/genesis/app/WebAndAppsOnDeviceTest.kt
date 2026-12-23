@@ -239,6 +239,7 @@ class WebAndAppsOnDeviceTest {
             }
             throw AssertionError("«$text» is not on the screen")
         }
+        assertNotNull("the settings button fits on a narrow phone", find("الإعدادات"))
         tap("اقرأ التقرير كاملاً")
         shot("report")
         tap("رجوع")

@@ -109,8 +109,8 @@ fun ChatScreen(agent: Agent, onOpenSettings: () -> Unit, onOpenSetup: () -> Unit
             // GENESIS is a general agent: the header says whether its AI is ready, not which app it serves.
             Box(Modifier.size(8.dp).background(if (aiOn) Calm.Online else Calm.Amber, CircleShape))
             Spacer(Modifier.width(6.dp))
-            Text(if (aiOn) "وكيل ذكي" else "بدون ذكاء اصطناعي", color = Calm.Muted, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
+            Text(if (aiOn) "وكيل ذكي" else "بدون ذكاء اصطناعي", color = Calm.Muted, fontSize = 12.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f)) // never pushes the settings button off a narrow phone
             HeaderButton(AppIcons.NEW_CHAT, "دردشة جديدة") {
                 if (!agent.newChat()) android.widget.Toast.makeText(headerCtx, "انتظر حتى تنتهي المهمة الحالية أو أوقفها", android.widget.Toast.LENGTH_SHORT).show()
             }
