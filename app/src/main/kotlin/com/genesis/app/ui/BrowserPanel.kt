@@ -82,11 +82,17 @@ internal fun BrowserPanel(agent: Agent) {
         if (ask == null) {
             Row(Modifier.fillMaxWidth().background(Calm.Surface).padding(horizontal = 18.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically) {
+                Spinner(16.dp)
+                Spacer(Modifier.width(12.dp))
                 Text(WebSession.step, color = Calm.Text, fontSize = 14.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         } else {
             Column(Modifier.fillMaxWidth().background(Calm.Surface).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (ask.handOff) "دورك الآن في الصفحة" else "أحتاج موافقتك", color = Calm.Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GIconTile(if (ask.handOff) AppIcons.WEB else AppIcons.SHIELD, Calm.Amber, size = 32.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(if (ask.handOff) "دورك الآن في الصفحة" else "أحتاج موافقتك", color = Calm.Amber, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
                 Column(Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
                     Text(ask.text, color = Calm.Text, fontSize = 15.sp, lineHeight = 23.sp)
                     if (ask.handOff) Text("ما تكتبه هنا يذهب للموقع نفسه، ولا يراه الذكاء الاصطناعي في هذه الخطوة. اضغط «تم» بعد أن تنتهي.",
@@ -118,12 +124,7 @@ internal fun BrowserPill(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun PillButton(text: String, filled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(if (filled) Calm.Accent else Calm.Surface2).clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 11.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (filled) Calm.OnAccent else Calm.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-}
+internal fun PillButton(text: String, filled: Boolean, onClick: () -> Unit) =
+    GButton(text, kind = if (filled) GKind.PRIMARY else GKind.OUTLINE, onClick = onClick)
 
 private fun host(url: String) = url.substringAfter("://").substringBefore('/').removePrefix("www.").ifEmpty { "…" }

@@ -111,7 +111,7 @@ internal enum class AiProvider(
  * the chosen one is the main AI and the others are automatic backups when it hits its limit.
  */
 @Composable
-internal fun AiKeySection(onChanged: () -> Unit = {}) {
+internal fun AiKeySection(compact: Boolean = false, onChanged: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SecretStore(context) }
     val scope = rememberCoroutineScope()
@@ -159,6 +159,12 @@ internal fun AiKeySection(onChanged: () -> Unit = {}) {
             Text("تسجيل دخول إلى OpenRouter بحساب Google، بلا نسخ أي مفتاح. نماذج مجانية حتى 50 طلباً في اليوم.", color = Calm.Muted, fontSize = 13.sp)
         }
         signInResult?.let { Text(it, color = if (it.startsWith("✓")) Calm.Accent else Calm.Danger, fontSize = 13.sp) }
+        // In the first-run setup one big button is enough; the provider list waits behind one quiet link.
+        var more by remember { mutableStateOf(false) }
+        if (compact && chain.isEmpty() && !more) {
+            GButton("عندي مفتاح من مزوّد آخر", kind = GKind.GHOST, icon = AppIcons.TUNE) { more = true }
+            return@Column
+        }
 
         if (chain.isNotEmpty()) {
             Text("الأساسي: ${chain.first().label}", color = Calm.Accent, fontSize = 13.sp)
