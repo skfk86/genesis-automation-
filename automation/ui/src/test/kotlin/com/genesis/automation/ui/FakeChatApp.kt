@@ -24,6 +24,8 @@ class FakeChatApp(
     var foreground: String? = null,
     /** The message box moves just as the engine types (keyboard closing): the first typings are refused. */
     var refuseSetText: Int = 0,
+    /** Taps refused as "element moved" (a list still updating), nothing tapped. */
+    var refuseTaps: Int = 0,
 ) : UiBackend {
     override val id = "fake"
     val outgoing = mutableListOf<String>()
@@ -73,7 +75,7 @@ class FakeChatApp(
                 if (refuseSetText > 0) { refuseSetText--; return OpResult(false, "field no longer on screen") }
                 if (op.target.editable) draft = op.text
             }
-            is UiOp.Tap -> if (op.target.resourceId == id("send")) {
+            is UiOp.Tap -> if (refuseTaps > 0 && op.target.resourceId != id("send")) { refuseTaps--; return OpResult(false, "element moved") } else if (op.target.resourceId == id("send")) {
                 sendTaps++
                 if (sendTaps <= ignoreFirstSendTaps) return OpResult(true, "tap delivered")
                 if (draft.isNotEmpty()) {

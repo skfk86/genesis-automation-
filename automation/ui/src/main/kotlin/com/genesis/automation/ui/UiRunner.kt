@@ -93,11 +93,19 @@ class UiRunner(
                 var attempts = 0
                 var last: LocateResult? = null
                 var change = ScreenChange.NONE
+                var refusals = 0
                 while (attempts < 2) {
                     attempts++
                     val (screen, found) = locate(step.label, step.target)
                     last = found
-                    change = actAndSettle(UiOp.Tap(found.element), screen)
+                    // Refused = nothing was tapped (the element moved while a list was still updating):
+                    // read the screen again and try once more, a few times at most.
+                    change = try { actAndSettle(UiOp.Tap(found.element), screen) } catch (e: StopTask) {
+                        if (e.outcome != StepOutcome.FAILED || ++refusals > 3) throw e
+                        attempts--
+                        clock.sleep(pollMillis * 2)
+                        continue
+                    }
                     if (change != ScreenChange.NONE) break
                 }
                 // A tap that changes nothing visible may still be fine (e.g. a toggle off-screen); record it honestly.

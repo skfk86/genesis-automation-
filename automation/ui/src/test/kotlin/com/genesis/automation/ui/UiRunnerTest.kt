@@ -44,6 +44,17 @@ class UiRunnerTest {
     }
 
     @Test
+    fun `a tap refused because the list was still updating is tried again`() = runTest {
+        val app = FakeChatApp(foreground = "com.example.chat", refuseTaps = 1)
+        val h = Harness(app)
+        val base = task(app)
+        val withTap = UiTask(base.id, base.name, base.allowedPackages, listOf(Step.Tap(ChatProfile.GENERIC.input, "tap the box")) + base.steps)
+        val report = h.runner.run(withTap)
+        assertEquals(RunResult.SUCCESS, report.result, report.summary)
+        assertEquals(1, app.actuallySent)
+    }
+
+    @Test
     fun `a message box that keeps refusing stops the task without sending`() = runTest {
         val app = FakeChatApp(foreground = "com.example.chat", refuseSetText = 10)
         val h = Harness(app)
