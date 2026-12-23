@@ -75,6 +75,22 @@ class WebAndAppsOnDeviceTest {
         inst.waitForIdleSync()
         Thread.sleep(700)
         ParcelFileDescriptor.AutoCloseInputStream(ua.executeShellCommand("screencap -p /sdcard/Download/genesis-$name.png")).use { it.readBytes() }
+        // The same picture, small, in the test log.
+        val full = ua.takeScreenshot() ?: return
+        val small = android.graphics.Bitmap.createScaledBitmap(full.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 400, 400 * full.height / full.width, true)
+        val out = java.io.ByteArrayOutputStream()
+        small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 55, out)
+        android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP).chunked(2_800).forEachIndexed { i, part ->
+            android.util.Log.i("GenesisE2E", "IMG $name $i $part")
+        }
+    }
+
+    /** Compose screens do not answer Android's own search by text, so the tree is walked here. */
+    private fun find(words: String, n: android.view.accessibility.AccessibilityNodeInfo? = ua.rootInActiveWindow): android.view.accessibility.AccessibilityNodeInfo? {
+        if (n == null) return null
+        if (n.isVisibleToUser && (n.text?.contains(words) == true || n.contentDescription?.contains(words) == true)) return n
+        for (i in 0 until n.childCount) find(words, n.getChild(i))?.let { return it }
+        return null
     }
 
     private fun openChat() { screen = inst.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -215,8 +231,7 @@ class WebAndAppsOnDeviceTest {
         shot("cards")
         fun tap(text: String) {
             repeat(30) {
-                val node = ua.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.firstOrNull()
-                var n = node
+                var n = find(text)
                 while (n != null && !n.isClickable) n = n.parent
                 if (n != null && n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { inst.waitForIdleSync(); return }
                 Thread.sleep(200)
@@ -229,7 +244,7 @@ class WebAndAppsOnDeviceTest {
         tap("الدردشات")
         tap("مكتبتي")
         shot("library")
-        assertTrue(ua.rootInActiveWindow.findAccessibilityNodeInfosByText("المصاريف").isNotEmpty())
+        assertTrue(find("المصاريف") != null)
         // The cards come back with the saved chat.
         com.genesis.app.agent.ChatHistory.save(context, agent.items)
         assertEquals(2, com.genesis.app.agent.ChatHistory.load(context).last().made.size)
