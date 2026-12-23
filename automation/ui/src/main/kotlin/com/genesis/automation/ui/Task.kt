@@ -15,7 +15,12 @@ sealed interface Step {
     /** Brings the app to the front. [fresh] restarts it on its home screen instead of resuming the last screen. */
     data class Launch(val packageName: String, override val label: String = "open $packageName", val fresh: Boolean = false, val uri: String? = null, val share: ShareSpec? = null) : Step
 
-    data class Tap(val target: Selector, override val label: String) : Step
+    /**
+     * Taps [target]. With [expect], the tap must lead there: if it does not show up while [target] is
+     * still on screen (a search list that refilled under the tap, so the touch landed on a row that is
+     * gone), the target is found again and tapped once more.
+     */
+    data class Tap(val target: Selector, override val label: String, val expect: Verification? = null) : Step
 
     data class TypeText(val field: Selector, val text: String, override val label: String) : Step
 

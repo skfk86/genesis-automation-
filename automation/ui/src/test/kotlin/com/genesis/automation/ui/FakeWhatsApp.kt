@@ -7,6 +7,8 @@ class FakeWhatsApp(
     var lastOpen: String? = null,
     /** Phone digits -> contact name, for click-to-chat links. */
     val phones: Map<String, String> = emptyMap(),
+    /** Taps on a search result that land while the list refills (accepted, but nothing opens). */
+    var lostResultTaps: Int = 0,
 ) : UiBackend {
     override val id = "fake-wa"
     private val pkg = WhatsAppRecipes.PACKAGE
@@ -66,6 +68,7 @@ class FakeWhatsApp(
             is UiOp.SetText -> if (screen == "search") query = op.text else if (screen == "chat") draft = op.text
             is UiOp.Tap -> when {
                 op.target.resourceId == id("menuitem_search") -> screen = "search"
+                op.target.resourceId == id("conversations_row_contact_name") && lostResultTaps > 0 -> lostResultTaps--
                 op.target.resourceId == id("conversations_row_contact_name") -> { screen = "chat"; openChat = op.target.text; draft = "" }
                 op.target.resourceId == id("send") && draft.isNotEmpty() -> { sent += openChat!! to draft; draft = "" }
             }

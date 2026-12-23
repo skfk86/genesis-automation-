@@ -94,7 +94,7 @@ object WhatsAppRecipes {
             Step.Launch(pkg, STEP_OPEN, fresh = true),
             Step.Tap(searchButton(pkg), STEP_SEARCH),
             Step.TypeText(searchField(pkg), contact.trim(), STEP_TYPE_NAME),
-            Step.Tap(resultFor(contact.trim()), STEP_PICK),
+            Step.Tap(resultFor(contact.trim()), STEP_PICK, expect = Verification.ElementPresent(p.input)),
             Step.WaitFor(
                 Verification.All(listOf(
                     Verification.InApp(pkg),

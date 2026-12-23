@@ -50,6 +50,8 @@ class UiRunner(
     private val replanner: Replanner = HeuristicReplanner,
     private val locateTimeoutMillis: Long = 4_000,
     private val pollMillis: Long = 250,
+    /** How long a tap with an expected result waits for it before tapping again. */
+    private val expectMillis: Long = 2_500,
     private val settleTimeoutMillis: Long = 1_500,
     /** Told before each step starts, so a UI can show live progress. Must return quickly. */
     private val progress: (StepProgress) -> Unit = {},
@@ -108,9 +110,25 @@ class UiRunner(
                     }
                     if (change != ScreenChange.NONE) break
                 }
+                var retaps = 0
+                val expect = step.expect
+                while (expect != null && retaps < 2) {
+                    if (pollUntil(expectMillis) { expect.check(it) }) break
+                    // Still where we tapped: the touch hit something that was replaced. Find it again and retry.
+                    val screen = observe()
+                    val again = Locator.find(screen, step.target) ?: break
+                    retaps++
+                    last = again
+                    change = try { actAndSettle(UiOp.Tap(again.element), screen) } catch (e: StopTask) {
+                        if (e.outcome != StepOutcome.FAILED) throw e
+                        change
+                    }
+                }
                 // A tap that changes nothing visible may still be fine (e.g. a toggle off-screen); record it honestly.
                 logs += StepLog(i, step.kind(), step.label, StepOutcome.OK,
-                    if (change == ScreenChange.NONE) "tapped, no visible change" else "tapped",
+                    (if (change == ScreenChange.NONE) "tapped, no visible change" else "tapped") +
+                        lastOpDetail?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty() + (if (refusals > 0) "; retried $refusals" else "") +
+                        (if (retaps > 0) "; tapped again $retaps× (expected screen did not open)" else ""),
                     clock.nowMillis() - t0, attempts, last?.strategy, last?.indicatesUiChange(step.target) == true, change)
             }
 
@@ -247,6 +265,9 @@ class UiRunner(
         fail("element not found: $selector")
     }
 
+    /** How the last action was done ("click action", "gesture tap"): kept in the step's record. */
+    private var lastOpDetail: String? = null
+
     private suspend fun act(op: UiOp, screen: ScreenSnapshot?): OpResult {
         checkStop()
         when (val v = safety.check(op, screen)) {
@@ -256,6 +277,7 @@ class UiRunner(
         pacer.beforeOp()
         checkStop()
         val r = backend.perform(op)
+        lastOpDetail = r.detail
         if (!r.accepted) fail("system refused ${op.summary}: ${r.detail}")
         return r
     }
