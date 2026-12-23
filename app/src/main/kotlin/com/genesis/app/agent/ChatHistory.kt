@@ -22,7 +22,8 @@ object ChatHistory {
     const val MAX_CHATS = 50
 
     @Serializable
-    private data class Saved(val id: Long, val fromUser: Boolean, val text: String, val status: String? = null, val at: Long = 0)
+    private data class Saved(val id: Long, val fromUser: Boolean, val text: String, val status: String? = null, val at: Long = 0,
+        val made: List<MadeItem> = emptyList())
 
     /** One chat in the list: its title is the start of the first thing the person asked. */
     @Serializable
@@ -94,7 +95,7 @@ object ChatHistory {
     fun save(context: Context, items: List<ChatItem>) {
         // Work still running is not saved half-done; an approval card is saved as its question only.
         val keep = items.filter { it.status != Status.THINKING && it.status != Status.WORKING }.takeLast(MAX)
-            .map { Saved(it.id, it.fromUser, it.text.take(4_000), it.status?.name, it.startedAt) }
+            .map { Saved(it.id, it.fromUser, it.text.take(4_000), it.status?.name, it.startedAt, it.made.toList()) }
         val id = currentId(context)
         runCatching { write(file(context, id), json.encodeToString(ser, keep)) }
         if (keep.isEmpty()) return
@@ -113,7 +114,7 @@ object ChatHistory {
         val f = file(context, id)
         if (!f.exists()) return emptyList()
         json.decodeFromString(ser, f.readText()).map { s ->
-            ChatItem(s.id, s.fromUser, s.text, s.status?.let { runCatching { Status.valueOf(it) }.getOrNull() })
+            ChatItem(s.id, s.fromUser, s.text, s.status?.let { runCatching { Status.valueOf(it) }.getOrNull() }).apply { made += s.made }
         }
     }.getOrDefault(emptyList())
 

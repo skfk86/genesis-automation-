@@ -44,11 +44,15 @@ object WebTools {
         needsApproval = false, source = SOURCE, originalName = name,
     )
 
-    fun search(http: HttpTransport, query: String): ToolResult {
+    /** (title, link, snippet) for [query], or null when the search engine did not answer. */
+    fun results(http: HttpTransport, query: String): List<Triple<String, String, String>>? {
         val url = "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8")
         val html = runCatching { http.send("GET", url, mapOf("User-Agent" to UA), null).use { r -> if (r.code in 200..299) r.text() else null } }.getOrNull()
-            ?: return ToolResult("تعذّر البحث الآن (لا اتصال بمحرك البحث).", isError = true)
-        val results = parseResults(html)
+        return html?.let(::parseResults)
+    }
+
+    fun search(http: HttpTransport, query: String): ToolResult {
+        val results = results(http, query) ?: return ToolResult("تعذّر البحث الآن (لا اتصال بمحرك البحث).", isError = true)
         if (results.isEmpty()) return ToolResult("لا نتائج لـ «$query».")
         return ToolResult(results.joinToString("\n\n") { (t, link, snip) -> "$t\n$link\n$snip" })
     }
@@ -70,9 +74,13 @@ object WebTools {
         return u.takeIf { it.startsWith("http") && "duckduckgo.com/y.js" !in it }
     }
 
+    /** The host of a public https address, or null for anything GENESIS must not open (http, files, the home network). */
+    fun publicHost(url: String): String? =
+        if (!url.startsWith("https://", ignoreCase = true)) null
+        else runCatching { URI(url.substringBefore('#').substringBefore('?')).host }.getOrNull()?.lowercase()?.takeIf { !private(it) }
+
     fun read(http: HttpTransport, url: String): ToolResult {
-        val host = runCatching { URI(url).host }.getOrNull()?.lowercase()
-        if (!url.startsWith("https://") || host == null || private(host)) return ToolResult("أقرأ روابط https العامة فقط.", isError = true)
+        if (publicHost(url) == null) return ToolResult("أقرأ روابط https العامة فقط.", isError = true)
         return runCatching {
             http.send("GET", url, mapOf("User-Agent" to UA, "Accept" to "text/html,text/plain"), null).use { r ->
                 if (r.code !in 200..299) return ToolResult("الصفحة لم تفتح (رمز ${r.code}).", isError = true)
@@ -83,7 +91,18 @@ object WebTools {
         }.getOrElse { ToolResult("تعذّر فتح الصفحة (${it.javaClass.simpleName}).", isError = true) }
     }
 
-    private fun private(host: String) = host == "localhost" || host.endsWith(".local") || host.startsWith("127.") || host.startsWith("10.") ||
+    /** The words of a page (up to [max] characters), or null when it cannot be read as text. */
+    fun fetch(http: HttpTransport, url: String, max: Int = 80_000): String? {
+        if (publicHost(url) == null) return null
+        return runCatching {
+            http.send("GET", url, mapOf("User-Agent" to UA, "Accept" to "text/html,text/plain"), null).use { r ->
+                if (r.code !in 200..299 || !(r.contentType.isEmpty() || r.contentType.startsWith("text/") || "html" in r.contentType)) null
+                else pageText(r.text().take(1_500_000)).take(max)
+            }
+        }.getOrNull()
+    }
+
+    private fun private(host: String) = host == "localhost" || '.' !in host || host.endsWith(".local") || host.startsWith("127.") || host.startsWith("10.") ||
         host.startsWith("192.168.") || Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host) || host.startsWith("169.254.") || host == "[::1]"
 
     fun pageText(html: String): String {

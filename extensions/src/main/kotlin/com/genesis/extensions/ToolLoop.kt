@@ -242,6 +242,9 @@ class ToolLoop(
         fun stepLabel(t: ToolSpec): String = when {
             t.name == SKILL_TOOL -> "أقرأ تعليمات المهارة"
             t.name == PhoneAgent.OPERATE_TOOL.name && t.source == BUILT_IN -> "أستخدم تطبيقات الهاتف"
+            t.name == WebAgent.BROWSE_TOOL.name && t.source == BUILT_IN -> "أتصفح الموقع"
+            t.name == DeepResearch.TOOL.name && t.source == BUILT_IN -> "بحث عميق"
+            t.name == MiniApps.TOOL.name && t.source == BUILT_IN -> "التطبيق المصغّر"
             t.name == "read_calendar" && t.source == BUILT_IN -> "أقرأ تقويمك"
             t.name == "device_status" && t.source == BUILT_IN -> "أقرأ حالة الهاتف"
             t.name in DeviceActions.NAMES && t.source == BUILT_IN -> "أستعمل أمر أندرويد الرسمي"

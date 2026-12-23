@@ -139,6 +139,7 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             e2e-logcat.txt
+            screenshots/
           if-no-files-found: ignore
 
   publish-prototype:

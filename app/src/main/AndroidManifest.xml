@@ -24,6 +24,9 @@
     <!-- Scheduled commands tell the person when they wait for an unlock or a "yes", and how they ended. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Long jobs (deep research, using a website, writing a small app) go on while the person is in another app. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Android 11+ hides other apps unless declared; needed to launch the chat apps under test. -->
     <queries>
@@ -63,6 +66,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- One small app the agent wrote, offline in its own closed box. Home-screen buttons open it too. -->
+        <activity
+            android:name=".miniapp.MiniAppActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".service.WorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".service.GenesisAccessibilityService"

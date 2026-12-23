@@ -109,6 +109,8 @@ class ChatItem(val id: Long, val fromUser: Boolean, text: String, status: Status
     var peopleBefore: List<com.genesis.extensions.Person> = emptyList()
     /** Tappable answers: (label shown, command sent when tapped). */
     val choices = mutableStateListOf<Pair<String, String>>()
+    /** Reports and small apps this answer made or found; each shows as a card that opens it. */
+    val made = mutableStateListOf<MadeItem>()
     /** How this request went inside, step by step: saved with the task history (its details page). */
     val trace = com.genesis.extensions.TraceLog()
 }
@@ -171,6 +173,9 @@ class Agent(private val appContext: Context) {
     }
 
     private var job: kotlinx.coroutines.Job? = null
+
+    /** Text another screen wants in the message box («عدّل تطبيق …»); the chat takes it once. */
+    var draft by mutableStateOf<String?>(null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val main = Handler(Looper.getMainLooper())
@@ -1651,7 +1656,11 @@ class Agent(private val appContext: Context) {
         val automationTools = automationTools(reply, (listOf(text) + previous.map { it.first }).joinToString("\n"))
         // Prayer times, weather, exchange rates, adhan reminders (official free sources, no key).
         val daily = DailyTools.tools(appContext)
-        val tools = device + daily + connectorTools + phone + automationTools + (if (screen == "off") emptyList() else listOf(operate))
+        // Long jobs of their own (BigTools): use a website, research a topic, write a small app.
+        val big = BigTools(appContext, ai, toolModel(JOB_PHONE) ?: ai, reply, runningScheduled, { stopRequested }) { steps ->
+            if (reply.plan.isEmpty() || operatorPlan) { operatorPlan = true; reply.plan.clear(); reply.plan.addAll(steps) }
+        }
+        val tools = device + daily + connectorTools + phone + automationTools + big.tools() + (if (screen == "off") emptyList() else listOf(operate))
         val listener = object : LoopListener {
             override fun onStep(label: String, tool: ToolSpec?) {
                 val kind = if (tool == null || tool.source != ToolLoop.BUILT_IN) StepKind.TOOL else StepKind.ACTION
@@ -1661,8 +1670,8 @@ class Agent(private val appContext: Context) {
                 main.post { reply.steps += StepLine(text, StepKind.THOUGHT).apply { state = StepState.DONE } }
             }
             override fun onStepDone(ok: Boolean) {
-                // The phone operator adds its own steps under its tool step: close the tool step itself.
-                main.post { (reply.steps.lastOrNull { it.kind != StepKind.THOUGHT && it.label.startsWith(OPERATE_LABEL) } ?.takeIf { it.state == StepState.RUNNING }
+                // The phone operator and the long jobs add their own steps under their tool step: close the tool step itself.
+                main.post { (reply.steps.lastOrNull { it.kind != StepKind.THOUGHT && (it.label.startsWith(OPERATE_LABEL) || it.label in BigEvents.LABELS) } ?.takeIf { it.state == StepState.RUNNING }
                     ?: reply.steps.lastOrNull())?.state = if (ok) StepState.DONE else StepState.FAILED }
             }
             override fun stopped(): Boolean = stopRequested
@@ -1691,7 +1700,7 @@ class Agent(private val appContext: Context) {
             (if (GenesisAccessibilityService.instance == null) "\nThe screen service is OFF now: reach the goal with the tools that need no screen " +
                 "(official Android tools, web, YouTube, calendar, device_status; phone_command can still reply from a WhatsApp notification). " +
                 "When a part needs control of the phone, say plainly you cannot do it until the accessibility service is on." else "") +
-            pronounLine(reply, text)
+            BigTools.context(appContext) + pronounLine(reply, text)
         // A new chat, or words that point back («كمّل»، «زي امبارح»): what the owner asked lately.
         if (previous.isEmpty() || com.genesis.extensions.Recall.pointsBack(text)) {
             val past = withContext(Dispatchers.IO) { ActivityLog.all(appContext).map { com.genesis.extensions.PastRequest(it.at, it.request, it.status) } }
