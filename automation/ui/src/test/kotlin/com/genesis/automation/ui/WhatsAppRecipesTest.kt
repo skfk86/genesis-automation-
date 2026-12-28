@@ -30,6 +30,15 @@ class WhatsAppRecipesTest {
     }
 
     @Test
+    fun `a result tap lost while the list refilled is tapped again`() = runTest {
+        val h = Harness(FakeWhatsApp(listOf("عثمان محمد", "أحمد سعيد"), lostResultTaps = 1))
+        val r = h.runner.run(send("أحمد"))
+        assertEquals(RunResult.SUCCESS, r.result, r.summary)
+        assertEquals(listOf("أحمد سعيد" to "سأتأخر ربع ساعة"), h.app.sent)
+        assertTrue(r.steps.single { it.label == WhatsAppRecipes.STEP_PICK }.detail.contains("tapped again"))
+    }
+
+    @Test
     fun `a unique partial name is accepted`() = runTest {
         val h = Harness(FakeWhatsApp(listOf("أحمد علي", "سارة")))
         val r = h.runner.run(send("أحمد"))

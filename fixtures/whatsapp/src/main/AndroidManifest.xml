@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:allowBackup="false"
+        android:label="واتساب تجريبي"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name="com.genesis.fixture.whatsapp.HomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="com.genesis.fixture.whatsapp.ConversationActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- WhatsApp's click-to-chat link: https://api.whatsapp.com/send?phone=...&text=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="api.whatsapp.com" android:pathPrefix="/send" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="wa.me" />
+            </intent-filter>
+        </activity>
+
+        <!-- Test control from adb: incoming messages (as notifications) and reset. -->
+        <receiver
+            android:name="com.genesis.fixture.whatsapp.ControlReceiver"
+            android:exported="true" />
+
+        <receiver
+            android:name="com.genesis.fixture.whatsapp.ReplyReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

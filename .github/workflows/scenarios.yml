@@ -1,0 +1,97 @@
+name: Phone scenarios
+
+# The whole app tested the way the owner uses it, before it reaches a phone: an emulator runs
+# GENESIS with "واتساب تجريبي" (fixtures/whatsapp, installed as com.whatsapp), types real commands
+# (Sudanese Arabic, English) into GENESIS's chat, taps the approval card, and checks what was really
+# sent. Screenshots, a short video per scenario and an Arabic report are published as the
+# `e2e-report` pre-release (never the `prototype` release that phones update from).
+# Optional secret GENESIS_TEST_AI_KEY (a Groq key) turns on the scenarios that need the real AI.
+on:
+  push:
+    branches: [main, "claude/**"]
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "One scenario only (for example s01_sendWithColon); empty = all"
+        required: false
+
+concurrency:
+  group: scenarios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install SDK packages
+        run: |
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build GENESIS, its test APK and the fake WhatsApp
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :fixtures:whatsapp:assembleDebug -Pgenesis.requireAndroid=true
+
+      - name: Run the scenarios on an emulator
+        id: run
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GENESIS_TEST_AI_KEY: ${{ secrets.GENESIS_TEST_AI_KEY }}
+          SCENARIO: ${{ github.event.inputs.scenario }}
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/run-phone-scenarios.sh
+
+      - name: Build the report
+        if: always()
+        run: |
+          python3 scripts/e2e-report.py e2e "https://github.com/${{ github.repository }}/releases/download/e2e-report"
+          cat e2e/publish/report.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload everything (screenshots, results, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-scenarios
+          path: e2e/
+          if-no-files-found: ignore
+
+      - name: Publish the report as the e2e-report pre-release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd e2e/publish || exit 0
+          (cd .. && zip -qr publish/all-screenshots.zip . -x 'publish/*')
+          gh release delete e2e-report --yes --cleanup-tag || true
+          gh release create e2e-report report.md report.html results.json all-screenshots.zip *.png *.mp4 \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "GENESIS phone scenarios report" \
+            --notes "Phone scenarios from ${GITHUB_REF_NAME} @ ${GITHUB_SHA}. Not an app release. Open report.md." || \
+          gh release create e2e-report report.md results.json all-screenshots.zip \
+            --prerelease --target "$GITHUB_SHA" --title "GENESIS phone scenarios report" --notes "Phone scenarios from ${GITHUB_REF_NAME} @ ${GITHUB_SHA}."

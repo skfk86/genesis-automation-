@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WhatsApp's own view ids (as seen in public accessibility dumps), so GENESIS finds the same names. -->
+<resources>
+    <item name="menuitem_search" type="id" />
+    <item name="search_input" type="id" />
+    <item name="contact_row_container" type="id" />
+    <item name="conversations_row_contact_name" type="id" />
+    <item name="single_msg_tv" type="id" />
+    <item name="conversation_contact_name" type="id" />
+    <item name="message_text" type="id" />
+    <item name="entry" type="id" />
+    <item name="send" type="id" />
+    <item name="voice_note_btn" type="id" />
+    <item name="back" type="id" />
+</resources>
