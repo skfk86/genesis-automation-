@@ -651,8 +651,8 @@ class Agent(private val appContext: Context) {
             return
         }
         if (GenesisAccessibilityService.instance == null) {
-            // Without screen control a message can still go: from its notification, or WhatsApp opened on the chat
-            // with the words already typed (the owner presses send). Only what truly needs the screen asks for the service.
+            // Without screen control a WhatsApp message can still go from its notification.
+            // Anything else says plainly that the accessibility service is required.
             if (command is AgentCommand.SendMessage && sendWithoutScreen(command, pkg, reply, autoOk)) return
             reply.text = "ما بقدر أعمل دي هسي: محتاجة أتحكم في التلفون جوه واتساب، وده ما بيحصل إلا بتفعيل «خدمة إمكانية الوصول» لـ GENESIS. " +
                 "اضغط «الإعداد» وفعّلها، وبعدها أعيد الطلب."
@@ -1311,7 +1311,7 @@ class Agent(private val appContext: Context) {
 
     private suspend fun suggest(c: AgentCommand.SuggestReplies, reply: ChatItem) {
         val ai = model(JOB_REPLY) ?: run {
-            reply.text = "اقتراح الردود يحتاج مفتاح ذكاء اصطناعي (Groq أو Claude) من الإعدادات."
+            reply.text = "اقتراح الردود يحتاج تفعيل الذكاء الاصطناعي من الإعدادات (مجاني عبر OpenRouter أو بأي مفتاح آخر)."
             reply.status = Status.NEEDS_YOU
             return
         }

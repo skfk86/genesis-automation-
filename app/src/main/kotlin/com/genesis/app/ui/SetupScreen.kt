@@ -79,14 +79,14 @@ fun SetupScreen(onDone: () -> Unit) {
                 0 -> {
                     Orb(110.dp)
                     Title("أهلاً، أنا GENESIS")
-                    Body("أنفّذ أوامرك في واتساب: أرسل رسالة، أقرأ محادثة، أفتح التطبيق. أعمل على هاتفك فقط، ولا أرسل أي شيء قبل موافقتك.")
+                    Body("وكيلك الذكي على الهاتف: أجاوب أسئلتك، أبحث في الويب، أضبط منبهات ومواعيد، وأنفّذ أوامرك داخل التطبيقات مثل واتساب وMessenger وGmail. أعمل على هاتفك فقط، ولا أرسل أي شيء قبل موافقتك.")
                     val wa = remember { listOf(WhatsAppRecipes.PACKAGE, WhatsAppRecipes.BUSINESS_PACKAGE).any { Engine.isInstalled(context, it) } }
-                    StatusLine(wa, if (wa) "واتساب مثبّت" else "واتساب غير مثبّت على هذا الهاتف")
+                    if (wa) StatusLine(true, "واتساب مثبّت ومستعد للتكامل")
                 }
                 1 -> {
                     IconTile(AppIcons.SHIELD)
-                    Title("اسمح لي باستخدام الشاشة")
-                    Body("أحتاج «خدمة تسهيل الاستخدام» (Accessibility) لأقرأ شاشة واتساب وأضغط وأكتب بدلاً منك. أعمل فقط عندما تعطيني أمراً، ويمكنك إيقافي في أي لحظة.")
+                    Title("اسمح لي باستخدام الشاشة (اختياري)")
+                    Body("أحتاج «خدمة تسهيل الاستخدام» (Accessibility) فقط لأقرأ شاشة التطبيقات (مثل واتساب وMessenger وGmail) وأضغط وأكتب بدلاً منك. بقية الميزات تعمل بدونها. أعمل فقط عندما تعطيني أمراً، ويمكنك إيقافي في أي لحظة.")
                     StatusLine(serviceOn, if (serviceOn) "مفعّلة" else "غير مفعّلة بعد")
                     if (!serviceOn) {
                         Help(
@@ -137,6 +137,7 @@ fun SetupScreen(onDone: () -> Unit) {
                     else {
                         Primary("فتح الإعدادات") { open(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                         Secondary("السماح بالإعدادات المقيّدة") { openAppInfo(context) }
+                        TextAction("تخطّي الآن (يمكنك تفعيلها لاحقاً)") { step = 2 }
                     }
                 }
                 2 -> {
