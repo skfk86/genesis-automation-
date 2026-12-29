@@ -679,14 +679,7 @@ private fun NavRow(icon: String, tint: Color, title: String, summary: String, wa
 }
 
 @Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(20.dp)).border(1.dp, Calm.Border.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-    )
-}
+private fun Card(content: @Composable ColumnScope.() -> Unit) = GCard(content = content)
 
 @Composable
 private fun Divider() {
@@ -740,15 +733,4 @@ private fun Pill(label: String, danger: Boolean = false, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(16.dp)).padding(4.dp)) {
-        options.forEachIndexed { i, label ->
-            val on = i == selected
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) Calm.Accent else Color.Transparent)
-                    .clickable { onSelect(i) }.padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(label, color = if (on) Calm.OnAccent else Calm.Text, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal) }
-        }
-    }
-}
+private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) = GSegmented(options, selected, onSelect)

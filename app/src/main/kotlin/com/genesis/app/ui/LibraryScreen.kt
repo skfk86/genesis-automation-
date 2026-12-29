@@ -106,17 +106,17 @@ private fun AppRow(app: MiniApp, onAsk: (String) -> Unit, onDelete: () -> Unit) 
             }
             HeaderButton(AppIcons.TRASH, "حذف «${app.name}»", onDelete)
         }
-        Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
-            TextAction("افتح", Calm.Accent) { openApp(context, app.id) }
-            TextAction("عدّل", Calm.Text) { onAsk("عدّل تطبيق «${app.name}»: ") }
-            TextAction("على الشاشة الرئيسية", Calm.Text) {
+        Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GButton("افتح", kind = GKind.TONAL, icon = AppIcons.APPS) { openApp(context, app.id) }
+            GButton("عدّل", kind = GKind.OUTLINE) { onAsk("عدّل تطبيق «${app.name}»: ") }
+        }
+        // Less used actions stay quiet, each on its own line so nothing is squeezed on a small phone.
+        Row(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp)) {
+            TextAction("على الشاشة الرئيسية", Calm.Muted) {
                 if (!MiniAppShortcut.add(context, app)) toast(context, "شاشة هاتفك الرئيسية لا تقبل إضافة أزرار")
                 else if (android.os.Build.MANUFACTURER.equals("xiaomi", true)) toast(context, "إن لم يظهر الزر: معلومات التطبيق ← أذونات أخرى ← اسمح باختصارات الشاشة الرئيسية")
             }
-        }
-        // On its own line: four actions do not fit side by side on a small phone.
-        if (app.previous != null) Box(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
-            TextAction("تراجع عن آخر تعديل", Calm.Amber) {
+            if (app.previous != null) TextAction("تراجع عن آخر تعديل", Calm.Amber) {
                 if (Library.save(context, app.copy(html = app.previous, previous = null))) toast(context, "رجع «${app.name}» إلى ما قبل آخر تعديل")
             }
         }
@@ -148,13 +148,14 @@ internal fun ReportScreen(id: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Calm.Bg).padding(horizontal = 18.dp, vertical = 14.dp)) {
         ScreenHeader("تقرير", report?.let(::reportLine), onBack = onBack)
         if (report == null) { Text("هذا التقرير محذوف من مكتبتك.", color = Calm.Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 20.dp)); return@Column }
-        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("حفظ PDF أو طباعة", filled = true) { print(context, report) }
-            PillButton("مشاركة", filled = false) {
+        Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GButton("حفظ PDF", kind = GKind.PRIMARY, icon = AppIcons.DOWNLOAD) { print(context, report) }
+            GButton("مشاركة", kind = GKind.OUTLINE, icon = AppIcons.SHARE) {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, report.title).putExtra(Intent.EXTRA_TEXT, shareText(report))
                 context.startActivity(Intent.createChooser(send, "مشاركة التقرير"))
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Calm.Border.copy(alpha = 0.6f)))
         SelectionContainer(Modifier.weight(1f)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 30.dp)) { MarkdownText(report.markdown, Calm.Text) }
         }
@@ -218,9 +219,9 @@ private fun IconBadge(icon: String, color: Color) = Box(Modifier.size(46.dp).bac
 
 @Composable
 private fun EmptyCard(text: String, action: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Calm.Surface, RoundedCornerShape(20.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    GCard(spacing = 14.dp) {
         Text(text, color = Calm.Muted, fontSize = 14.sp, lineHeight = 22.sp)
-        PillButton(action, filled = true, onClick = onClick)
+        GButton(action, kind = GKind.TONAL, icon = AppIcons.SPARKLES, onClick = onClick)
     }
 }
 
