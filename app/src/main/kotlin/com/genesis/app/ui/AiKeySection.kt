@@ -82,14 +82,11 @@ internal enum class AiProvider(
     fun model(c: Context): String = Prefs.aiModel(c, name) ?: defaultModel
 
     companion object {
-        /** "https://api.x.com/v1" -> ".../v1/chat/completions"; only https addresses are accepted. */
-        fun customUrl(base: String?): String? {
-            val b = base?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") && it.length > 10 } ?: return null
-            return if (b.endsWith("/chat/completions")) b else "$b/chat/completions"
-        }
+        /** "https://api.x.com/v1" -> ".../v1/chat/completions"; only https addresses without whitespace are accepted. */
+        fun customUrl(base: String?): String? = com.genesis.extensions.CustomEndpoint.chatUrl(base)
 
-        const val RUNCOMPUTER_URL = "https://api.runcomputer.id/v1"
-        const val RUNCOMPUTER_MODEL = "deepseek-v4.1-flash"
+        const val RUNCOMPUTER_URL = com.genesis.extensions.CustomEndpoint.RUNCOMPUTER_URL
+        const val RUNCOMPUTER_MODEL = com.genesis.extensions.CustomEndpoint.RUNCOMPUTER_MODEL
 
         /** Some provider's key is saved (the agent can think). */
         fun active(store: SecretStore): AiProvider? = entries.firstOrNull { store.has(it.secret) }
@@ -209,8 +206,9 @@ internal fun AiKeySection(compact: Boolean = false, onChanged: () -> Unit = {}) 
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "مفتاح ${chosen.label}" },
             )
         }
+        var modelReset by remember(chosen) { mutableStateOf(0) }
         if (chosen == AiProvider.CUSTOM) {
-            var base by remember { mutableStateOf(Prefs.customBaseUrl(context).orEmpty()) }
+            var base by remember(chosen) { mutableStateOf(Prefs.customBaseUrl(context).orEmpty()) }
             Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (base.isEmpty()) Text("عنوان المزوّد، مثل https://api.example.com/v1", color = Calm.Muted, fontSize = 12.sp)
                 BasicTextField(
@@ -220,19 +218,22 @@ internal fun AiKeySection(compact: Boolean = false, onChanged: () -> Unit = {}) 
                 )
             }
             if (base.isNotEmpty() && AiProvider.customUrl(base) == null)
-                Text("العنوان يجب أن يبدأ بـ https://", color = Calm.Danger, fontSize = 12.sp)
+                Text("العنوان يجب أن يبدأ بـ https:// ولا يحتوي مسافات", color = Calm.Danger, fontSize = 12.sp)
             Text(
                 "تعبئة Runcomputer تلقائياً",
                 color = Calm.Accent, fontSize = 14.sp,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                     base = AiProvider.RUNCOMPUTER_URL; Prefs.setCustomBaseUrl(context, base)
-                    if (Prefs.aiModel(context, AiProvider.CUSTOM.name) == null) Prefs.setAiModel(context, AiProvider.CUSTOM.name, AiProvider.RUNCOMPUTER_MODEL)
+                    if (Prefs.aiModel(context, AiProvider.CUSTOM.name).isNullOrBlank()) {
+                        Prefs.setAiModel(context, AiProvider.CUSTOM.name, AiProvider.RUNCOMPUTER_MODEL)
+                        modelReset++
+                    }
                     version++
                 }.padding(vertical = 6.dp),
             )
             Text("تنبيه: هذا مزوّد خارجي غير معروف السياسة. رسائلك وأوامرك تمر عبر خادمه، فلا تجعله الأساسي إن كان الأمر يهمّك.", color = Calm.Muted, fontSize = 12.sp)
         }
-        if (chosen.keyUrl.isNotEmpty() || Prefs.customBaseUrl(context)?.contains("runcomputer") == true) Text(
+        if (chosen.keyUrl.isNotEmpty() || Prefs.customBaseUrl(context)?.contains("runcomputer", ignoreCase = true) == true) Text(
             "احصل على مفتاح ${if (chosen == AiProvider.CUSTOM) "Runcomputer" else chosen.label}",
             color = Calm.Accent, fontSize = 14.sp,
             modifier = Modifier.clip(RoundedCornerShape(8.dp))
@@ -240,15 +241,18 @@ internal fun AiKeySection(compact: Boolean = false, onChanged: () -> Unit = {}) 
                 .padding(vertical = 6.dp),
         )
         if (chosen != AiProvider.CLAUDE) {
-            var model by remember(chosen, version) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
+            var model by remember(chosen, modelReset) { mutableStateOf(Prefs.aiModel(context, chosen.name).orEmpty()) }
             Box(Modifier.fillMaxWidth().background(Calm.Surface2, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (model.isEmpty()) Text(if (chosen == AiProvider.CUSTOM) "اسم النموذج (مطلوب)" else "النموذج: ${chosen.defaultModel} (اتركه كما هو أو اكتب غيره)", color = Calm.Muted, fontSize = 12.sp)
                 BasicTextField(
-                    value = model, onValueChange = { model = it.trim().take(80); Prefs.setAiModel(context, chosen.name, model) }, singleLine = true,
+                    value = model, onValueChange = { model = it.trim().take(80); Prefs.setAiModel(context, chosen.name, model); version++ }, singleLine = true,
                     textStyle = TextStyle(color = Calm.Text, fontSize = 13.sp), cursorBrush = SolidColor(Calm.Accent),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "اسم النموذج" },
                 )
             }
+        }
+        if (chosen == AiProvider.CUSTOM && (chosen.url(context) == null || chosen.model(context).isBlank())) {
+            Text("أكمل العنوان (https://) واسم النموذج لتفعيل المزوّد المخصص.", color = Calm.Amber, fontSize = 12.sp)
         }
         // Saving a key makes it the main AI; keys saved before stay as backups.
         if (key.isNotBlank()) Secondary("حفظ المفتاح وجعله الأساسي") {
