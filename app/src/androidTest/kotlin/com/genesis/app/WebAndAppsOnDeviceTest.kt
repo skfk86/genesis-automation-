@@ -201,15 +201,25 @@ class WebAndAppsOnDeviceTest {
             latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
             return out
         }
+        fun waitForJs(w: android.webkit.WebView, expr: String, expected: String) {
+            repeat(50) {
+                if (js(w, expr) == expected) return
+                Thread.sleep(100)
+            }
+            assertEquals(expected, js(w, expr))
+        }
         val first = open()
-        Thread.sleep(1_500)
-        js(web(first), "add();add();0")
+        val firstWeb = web(first)
+        waitForJs(firstWeb, "typeof add", "\"function\"")
+        assertEquals("\"100 جنيه\"", js(firstWeb, "add();add();document.getElementById('n').textContent"))
+        assertEquals("\"100\"", js(firstWeb, "localStorage.getItem('n')"))
         shot("miniapp")
         inst.runOnMainSync { first.finish() }
         Thread.sleep(1_000)
         val again = open()
-        Thread.sleep(1_500)
-        assertEquals("\"100 جنيه\"", js(web(again), "document.getElementById('n').textContent"))
+        val againWeb = web(again)
+        waitForJs(againWeb, "typeof show", "\"function\"")
+        assertEquals("\"100 جنيه\"", js(againWeb, "document.getElementById('n').textContent"))
         inst.runOnMainSync { again.finish() }
     }
 
